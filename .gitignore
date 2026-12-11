@@ -1,0 +1,37 @@
+# Local builds and release staging
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+.qa/
+.build/
+.releases/
+docs/research/
+*.exe
+*.msi
+*.pdb
+*.zip
+*.sha256
+
+# Machine and account data
+.env*
+*.local
+*.db*
+*.sqlite*
+*.log
+*.key
+*.pem
+*.pfx
+*.p12
+*.crt
+*.kdbx
+.npmrc
+.cargo/credentials*
+.axiom/
+.codex/
+.claude/
+.agents/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

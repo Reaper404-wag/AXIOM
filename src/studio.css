@@ -1,0 +1,483 @@
+.studioHost,
+.studio {
+  position: fixed;
+  inset: 0;
+  background: #141519;
+  z-index: 5;
+}
+.studio,
+.editorpane,
+.toolcontent,
+.toolpanel .nav {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.studiohead {
+  height: 50px;
+  border-bottom: 1px solid var(--line);
+  padding: 0 12px;
+}
+.path,
+.strip span,
+.alertline span,
+.toolcontent > .heading span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #9697a1;
+}
+.studio .rail {
+  width: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 10px;
+  gap: 6px;
+  border-right: 1px solid var(--line);
+  background: #101113;
+}
+.studio .rail .chosen,
+.nav .chosen,
+.seg .chosen {
+  color: var(--lav);
+  background: #2b2537;
+}
+.studio .rail svg {
+  width: 19px;
+  height: 19px;
+}
+.filepane {
+  width: clamp(210px, 21vw, 370px);
+  padding: 10px;
+  border-right: 1px solid var(--line);
+  background: #121316;
+}
+.filepane b {
+  font-size: 13px;
+  padding: 4px;
+}
+.filepane input {
+  padding: 7px 10px;
+  margin: 6px 0;
+  font-size: 12px;
+}
+.filepane > button {
+  width: 100%;
+  font-size: 12px;
+  padding: 7px 8px;
+  line-height: 1.35;
+}
+.filepane .hit {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.filepane .hit b,
+.filepane small {
+  display: block;
+  text-align: left;
+  padding: 3px 0;
+}
+.filepane pre,
+.reader,
+.toolkit pre,
+.board pre,
+.result details pre {
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 360px;
+  background: #101114;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #c5c6cf;
+}
+.filepane p,
+.toolkit p,
+.toolkit small {
+  color: #a8a9b5;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.editorpane {
+  flex: 1;
+}
+.canvas {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+  background: #15161a;
+}
+.canvas .reader {
+  max-height: 100%;
+  height: 100%;
+  padding: 20px;
+  white-space: normal;
+}
+.codeempty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  color: #9696a1;
+}
+.codeempty svg {
+  color: #b6a3ea;
+}
+.doclist {
+  min-width: 0;
+  overflow-x: auto;
+  gap: 1px;
+}
+.editbar {
+  border-bottom: 1px solid var(--line);
+  height: 44px;
+  padding-right: 6px;
+}
+.doclist .doc {
+  gap: 0;
+  border-right: 1px solid var(--line);
+  height: 42px;
+}
+.doclist button {
+  border-radius: 0;
+  font: 12px/1.5 var(--mono);
+}
+.doclist button:first-child {
+  padding-right: 2px;
+}
+.doclist .chosen {
+  border-top: 2px solid var(--lav);
+  background: #24232c;
+}
+.alertline {
+  padding: 8px 14px;
+  font-size: 12px;
+  background: #31282c;
+  justify-content: space-between;
+}
+.alertline span {
+  color: #ffdcc6;
+}
+.strip {
+  font-size: 11px;
+  padding: 4px 14px;
+  color: #afaebe;
+  border-top: 1px solid var(--line);
+  background: #131416;
+}
+.terminal {
+  border-top: 1px solid #3b3941;
+  background: #101114;
+  resize: vertical;
+  min-height: 130px;
+  max-height: 60vh;
+  height: 30vh;
+  overflow: hidden;
+}
+.terminal > .row {
+  font: 11px var(--mono);
+  color: var(--muted);
+  padding: 0 12px;
+}
+.terminal .xterm textarea,
+.monaco-editor textarea {
+  resize: none;
+}
+.monaco-editor button {
+  display: initial;
+  padding: initial;
+  border-radius: initial;
+}
+.monaco-editor input {
+  width: auto;
+  padding: initial;
+}
+.backdrop .toolpanel {
+  display: flex;
+  width: min(890px, 95vw);
+  max-height: 90vh;
+  height: min(745px, 90vh);
+  background: #191a1f;
+  border-radius: 16px;
+  border: 1px solid #34353d;
+  overflow: hidden;
+  box-shadow: 0 20px 70px #0006;
+}
+.toolpanel .nav {
+  flex: 0 0 174px;
+  padding: 22px 10px;
+  gap: 5px;
+  background: #131418;
+  border-right: 1px solid #303138;
+}
+.nav strong,
+.nav small,
+.nav > b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 10px;
+}
+.nav strong {
+  letter-spacing: 1.5px;
+  margin-bottom: 20px;
+}
+.nav strong svg {
+  color: var(--lav);
+}
+.toolcontent {
+  flex: 1;
+}
+.toolcontent > .heading {
+  height: 59px;
+  border-bottom: 1px solid #303138;
+  padding: 12px 20px;
+  margin: 0;
+}
+.toolkit {
+  padding: 19px 24px 28px;
+}
+.toolkit .seg {
+  display: flex;
+  background: #111216;
+  padding: 4px;
+  border-radius: 10px;
+}
+.toolkit .seg button {
+  flex: 1;
+  justify-content: center;
+}
+.toolkit label {
+  color: #cccdd4;
+  font-weight: 600;
+}
+.toolkit label input,
+.toolkit textarea,
+select {
+  margin-top: 7px;
+  font:
+    13px "Manrope Variable",
+    sans-serif;
+  color: #eeeef6;
+}
+.toolkit textarea,
+select {
+  resize: vertical;
+  min-height: 86px;
+  background: #111216;
+  border: 1px solid #363640;
+  border-radius: 10px;
+  padding: 10px 12px;
+  line-height: 1.55;
+}
+select {
+  min-height: 35px;
+  display: block;
+  width: 100%;
+  resize: none;
+  padding: 7px;
+}
+.formgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 14px;
+}
+.formgrid label {
+  margin: 0 0 6px;
+}
+.formgrid input {
+  padding: 8px 12px;
+}
+label.consent {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  line-height: 1.55;
+  flex-wrap: wrap;
+  font-weight: 500;
+  cursor: pointer;
+  background: #222329;
+  padding: 10px 12px;
+  border-radius: 9px;
+}
+label.consent input {
+  width: auto;
+  margin: 0;
+  accent-color: #c3a9ff;
+}
+.toolkit .consent {
+  flex-wrap: nowrap;
+}
+.toolkit article {
+  background: #121316;
+  padding: 12px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.toolkit article .consent {
+  margin: 0;
+}
+.toolkit .warning {
+  color: #efb39e;
+}
+.toolkit .primary {
+  max-width: 100%;
+  white-space: normal;
+}
+.tags {
+  margin-bottom: 6px;
+}
+.tags button {
+  padding: 4px 8px;
+  background: #302a3d;
+  color: #d4bdf9;
+  font-size: 11px;
+}
+.rich {
+  white-space: normal;
+  font-size: 14px;
+  line-height: 1.72;
+  color: #d8d9e3;
+  overflow-wrap: anywhere;
+}
+.rich p {
+  margin: 8px 0;
+}
+.rich pre {
+  background: #101114;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  white-space: pre;
+  overflow: auto;
+  max-height: 460px;
+}
+.rich code {
+  color: #d7c6fb;
+  font: 12px/1.7 var(--mono);
+}
+.rich h1,
+.rich h2,
+.rich h3 {
+  margin: 18px 0 6px;
+  text-align: left;
+  font-size: 16px;
+}
+.rich table {
+  border-collapse: collapse;
+  display: block;
+  overflow: auto;
+}
+.rich th,
+.rich td {
+  padding: 6px 9px;
+  border: 1px solid #393944;
+}
+.rich blockquote {
+  margin-left: 5px;
+  padding-left: 12px;
+  border-left: 3px solid #b7a3de;
+}
+.board {
+  padding: 16px 18px;
+  border: 1px solid #393842;
+  border-radius: 14px;
+  background: #1a1b20;
+  margin: 20px 0;
+}
+.board > .row {
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+.board > .row svg {
+  color: #c6aff9;
+}
+.wave {
+  display: flex;
+  gap: 10px;
+  color: #8f919d;
+  font-size: 13px;
+  margin: 8px 0;
+}
+.wave b {
+  font: 12px var(--mono);
+  border: 1px solid #36353d;
+  min-width: 22px;
+  display: grid;
+  place-items: center;
+  height: 22px;
+  border-radius: 7px;
+}
+.wave.present {
+  color: var(--lav);
+}
+.wave.past {
+  color: #9edcbf;
+}
+.agent {
+  margin-top: 8px;
+  background: #131418;
+  border-radius: 8px;
+}
+.agent > button {
+  width: 100%;
+  font-size: 12px;
+  gap: 10px;
+}
+.agent > button b {
+  color: #dfdae9;
+}
+.agent > section {
+  padding: 0 12px 10px;
+}
+.steer {
+  margin: 10px auto;
+}
+.buttons {
+  gap: 6px;
+}
+.buttons button {
+  font-size: 12px;
+}
+aside .scroll {
+  flex-shrink: 1;
+}
+@media (max-height: 700px) {
+  .brand {
+    height: 49px;
+  }
+  .bottom {
+    padding: 4px 0;
+  }
+  aside > button,
+  .bottom button {
+    padding: 7px 10px;
+  }
+  .section {
+    margin-top: 10px;
+  }
+  .inner {
+    padding-bottom: 12px;
+  }
+  .quick {
+    margin-top: 10px;
+  }
+}
+
+.toolkit .launchbar {
+  position: sticky;
+  bottom: -28px;
+  background: #191a1f;
+  padding: 12px 0;
+  margin-bottom: -16px;
+  box-shadow: 0 -8px 14px #191a1f;
+  z-index: 1;
+}
