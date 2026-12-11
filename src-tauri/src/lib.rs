@@ -1,4 +1,5 @@
 mod advisors;
+mod author;
 mod bridge;
 pub mod cli;
 mod context;
@@ -546,6 +547,8 @@ pub fn run() {
             context::insights,
             context::learn,
             context::forget,
+            author::inspect_scope,
+            mission::forecast_mission,
             mission::launch,
             mission::steer,
             mission::recover,

@@ -481,3 +481,103 @@ aside .scroll {
   box-shadow: 0 -8px 14px #191a1f;
   z-index: 1;
 }
+
+.writer {
+  padding: 10px 14px;
+  border: 1px solid #373740;
+  border-radius: 11px;
+  background: #141519;
+  margin: 12px 0;
+}
+.writer .row {
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.writer b {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+}
+.writer select {
+  margin: 0;
+  width: 42%;
+}
+.writer small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.writer small svg {
+  width: 13px;
+  height: 13px;
+}
+.writer .fileadd input {
+  flex: 1;
+  min-width: 0;
+}
+.writer .scopefile {
+  margin: 3px 0;
+}
+.scopefile button:first-child {
+  min-width: 0;
+  max-width: 70%;
+  color: #dfd3fc;
+}
+.scopefile button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.scopefile small {
+  flex-shrink: 0;
+}
+.toolkit .capnote {
+  align-self: center;
+  font-size: 12px;
+}
+.toolkit .consent {
+  display: block;
+}
+.toolkit .consent input {
+  margin-right: 8px;
+}
+.board .wave strong {
+  font-weight: 500;
+  color: #bda9ef;
+}
+.runmeter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+  color: #b8b7c1;
+}
+.runmeter progress {
+  flex: 1;
+  height: 5px;
+  accent-color: #c3a9ff;
+}
+.forecast {
+  background: #15161a;
+  border: 1px solid #373740;
+  border-radius: 11px;
+  padding: 12px 14px;
+  margin: 12px 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.forecast .row {
+  margin: 4px 0;
+  gap: 8px;
+}
+.forecast .row:first-child {
+  margin: 0 0 10px;
+}
+.forecast .row:last-of-type {
+  border-top: 1px solid #303138;
+  padding-top: 8px;
+}
+.forecast .row:last-of-type b {
+  color: #d9c6ff;
+}

@@ -46,6 +46,17 @@ pub fn git(dir: &Path, args: &[&str]) -> Res<String> {
             .map_err(|e| format!("Git · {e}"))?,
     )
 }
+pub fn ignored(dir: &Path, name: &str) -> Res<bool> {
+    let out = command(dir)
+        .args(["check-ignore", "--quiet", "--", name])
+        .output()
+        .map_err(|e| e.to_string())?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err("Git check-ignore failed".into()),
+    }
+}
 pub fn root(dir: &Path) -> bool {
     git(dir, &["rev-parse", "--show-toplevel"])
         .ok()

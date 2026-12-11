@@ -37,7 +37,7 @@ fn target(dir: &Path, name: &str) -> Res<PathBuf> {
     Ok(file)
 }
 
-fn replace(dir: &Path, name: &str, old: Option<&str>, text: &str) -> Res<()> {
+pub(super) fn replace(dir: &Path, name: &str, old: Option<&str>, text: &str) -> Res<()> {
     if text.len() > 300000 || text.contains('\0') {
         return Err("Text limit: 300 KB".into());
     }

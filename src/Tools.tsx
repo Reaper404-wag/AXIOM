@@ -1,3 +1,4 @@
+import { Writer, initialLane, workerKeys, Lane } from "./Authors";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Rich, T } from "./Studio";
@@ -90,6 +91,7 @@ export function Accounts({
   );
 }
 type Props = {
+  files: string[];
   t: T;
   path: string;
   keys: Keys;
@@ -164,9 +166,47 @@ export function Tools(p: Props) {
   const limit = Math.floor(+p.budget * 1e6);
   const paidPlan =
     planner !== "Codex" && quality !== "economy" && !steps.trim();
+  const [lanes, assign] = useState<Lane[]>([initialLane(), initialLane()]);
+  const [cap, setCap] = usePref("missionLimit", "0.50");
+  const capValue = Math.floor(Number(cap) * 1e6);
+  const two =
+    parallel === "yes" &&
+    (steps.trim()
+      ? steps.split("\n").some((l) => l.trim().startsWith("+"))
+      : quality !== "economy");
+  const authors = lanes.slice(0, two ? 2 : 1);
+  const scoped = authors.filter((a) => a.model !== "Codex");
+  const required = [...new Set(scoped.map((a) => a.model))];
+  const scopedFiles = scoped.flatMap((a) =>
+    a.files.map((n) => n.toLowerCase()),
+  );
+  const overlap = new Set(scopedFiles).size !== scopedFiles.length;
+  useEffect(
+    () => agree(false),
+    [
+      quality,
+      goal,
+      steps,
+      reviewer,
+      planner,
+      parallel,
+      minutes,
+      check,
+      retry,
+      lanes,
+      cap,
+      cache,
+      keys,
+      path,
+    ],
+  );
   function spec(demo: boolean) {
     return {
-      planner: paidPlan ? planner : "Codex",
+      planner: !demo && paidPlan ? planner : "Codex",
+      authors: demo
+        ? []
+        : authors.map(({ model, files }) => ({ model, files })),
+      run_limit: demo ? 0 : capValue,
       id: crypto.randomUUID(),
       task: demo
         ? t("Два исполнителя · скидки", "Two workers · discount")
@@ -187,13 +227,61 @@ export function Tools(p: Props) {
       budget: limit,
     };
   }
+  type Forecast = {
+    reserve: number;
+    available: number;
+    rows: { model: string; reserve: number }[];
+  };
+  const [estimateGroup, forecast] = useState<Forecast | null>(null);
+  const [estimateError, warn] = useState("");
+  useEffect(() => {
+    forecast(null);
+    warn("");
+    if (
+      tab !== "mission" ||
+      !path ||
+      !goal.trim() ||
+      (!steps.trim() && quality !== "economy") ||
+      overlap ||
+      scoped.some((a) => !a.preview?.length) ||
+      !Number.isSafeInteger(capValue) ||
+      capValue < 0 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 0
+    )
+      return;
+    let stale = false;
+    const timer = setTimeout(() => {
+      invoke<Forecast | null>("forecast_mission", { spec: spec(false) })
+        .then((v) => {
+          if (!stale) forecast(v);
+        })
+        .catch((e) => {
+          if (!stale) warn(String(e));
+        });
+    }, 350);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [
+    tab,
+    path,
+    request,
+    p.excerpt,
+    steps,
+    parallel,
+    quality,
+    lanes,
+    capValue,
+    limit,
+  ]);
   function launch(demo: boolean) {
     const s = spec(demo);
     submit(s.id, () =>
       invoke("launch", {
         spec: s,
-        key: keys[s.reviewer] || "",
-        plannerKey: keys[s.planner] || "",
+        keys: workerKeys(s, keys),
       }),
     );
   }
@@ -341,8 +429,8 @@ export function Tools(p: Props) {
                 {paidPlan && (
                   <p>
                     {t(
-                      "Координатор получит задачу, приложенный фрагмент и одобренный план. Файлы самостоятельно читает только Codex.",
-                      "Coordinator receives the goal, attached excerpt and approved plan. Only Codex can inspect files.",
+                      "Координатор получит задачу, фрагмент, одобренный план и список путей исполнителей.",
+                      "Coordinator receives the goal, excerpt, approved plan and selected file paths.",
                     )}
                   </p>
                 )}
@@ -363,7 +451,58 @@ export function Tools(p: Props) {
                     onChange={(e) => split(e.target.value)}
                   />
                 </label>
+                {authors.map((lane, i) => (
+                  <Writer
+                    key={i}
+                    lane={lane}
+                    slot={i}
+                    path={path}
+                    files={p.files}
+                    t={t}
+                    models={models}
+                    update={(item) =>
+                      assign((prev) =>
+                        prev.map((current, k) => (k === i ? item : current)),
+                      )
+                    }
+                  />
+                ))}
+                {overlap && (
+                  <p className="warning">
+                    {t(
+                      "Выберите разные файлы для параллельных задач.",
+                      "Select disjoint files for parallel tasks.",
+                    )}
+                  </p>
+                )}
+                {two && (
+                  <small>
+                    {t(
+                      "Второй исполнитель работает только над строками с +. Основной выполняет последовательные шаги и исправления.",
+                      "The second worker handles + steps only. The primary handles sequential steps and repairs.",
+                    )}
+                  </small>
+                )}
                 <div className="formgrid">
+                  <label>
+                    {t("Бюджет на запуск, USD", "Per-run budget, USD")}
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="1000"
+                      value={cap}
+                      onChange={(e) => setCap(e.target.value)}
+                    />
+                  </label>
+                  <small className="capnote">
+                    {t("Общий лимит API", "Total API limit")} {usd(limit)}
+                    <br />
+                    {t(
+                      "Ноль разрешает только кеш и модели без расходов API.",
+                      "Zero allows cache hits and models without API charges.",
+                    )}
+                  </small>
                   <label>
                     {t("Проверка", "Verification")}
                     <select
@@ -384,7 +523,7 @@ export function Tools(p: Props) {
                     </select>
                   </label>
                   <label>
-                    {t("Исполнители Codex", "Codex workers")}
+                    {t("Порядок работы", "Execution order")}
                     <select
                       value={parallel}
                       onChange={(e) => both(e.target.value)}
@@ -471,6 +610,65 @@ export function Tools(p: Props) {
                     "Patches require manual application.",
                   )}
                 </p>
+                {estimateGroup && (
+                  <section className="forecast">
+                    <div className="row">
+                      <b>{t("Первый этап", "First group")}</b>
+                      <div className="grow" />
+                      <small>
+                        {t("Доступно по лимитам", "Available")}{" "}
+                        {usd(estimateGroup.available)}
+                      </small>
+                    </div>
+                    {estimateGroup.rows.map((r, i) => (
+                      <div className="row" key={i}>
+                        <span>{r.model}</span>
+                        <div className="grow" />
+                        <span>
+                          {r.model === "Codex"
+                            ? t("подписка", "subscription")
+                            : usd(r.reserve)}
+                        </span>
+                      </div>
+                    ))}
+                    <div className="row">
+                      <span>{t("Резерв без кеша", "Uncached reserve")}</span>
+                      <div className="grow" />
+                      <b>{usd(estimateGroup.reserve)}</b>
+                    </div>
+                    {estimateGroup.reserve > estimateGroup.available && (
+                      <p className="warning">
+                        {t(
+                          "Бюджета хватит только при попадании в кеш.",
+                          "Requires a cache hit to fit the budget.",
+                        )}
+                      </p>
+                    )}
+                    <small>
+                      {t(
+                        "Без следующих этапов, исправлений и ревью.",
+                        "Excludes later steps, repairs and review.",
+                      )}
+                    </small>
+                  </section>
+                )}
+                {estimateError && <p className="warning">{estimateError}</p>}
+                {required
+                  .filter(
+                    (m) =>
+                      !keys[m]?.trim() &&
+                      m !== reviewer &&
+                      !(paidPlan && m === planner),
+                  )
+                  .map((m) => (
+                    <button
+                      className="chosen"
+                      key={m}
+                      onClick={() => go("accounts")}
+                    >
+                      {t("Подключить", "Connect")} {m}
+                    </button>
+                  ))}
                 {paidPlan && !keys[planner] && (
                   <button className="chosen" onClick={() => go("accounts")}>
                     {t("Подключить", "Connect")} {planner}
@@ -489,9 +687,28 @@ export function Tools(p: Props) {
                     onChange={(e) => agree(e.target.checked)}
                   />
                   {t(
-                    "Доверяю проекту и разрешаю запустить Codex и выбранные проверки. Тесты выполняются локально с правами пользователя.",
-                    "I trust this project and authorize Codex and the selected local checks with my user permissions.",
+                    "Доверяю проекту и разрешаю работу выбранных моделей. Проверки могут запустить изменённый код с моими правами.",
+                    "I authorize the selected models. Checks may execute generated code with my permissions.",
                   )}{" "}
+                  {!!scoped.length && (
+                    <span>
+                      {t(
+                        "Разрешаю передать задачу и фрагмент кода выбранным исполнителям (",
+                        "I authorize sharing the task and excerpt with the selected workers (",
+                      )}
+                      {required.join(", ")}
+                      {t(
+                        "). Каждая модель получит свои файлы с изменениями предыдущих этапов. ",
+                        "). Each receives its own files including previous edits. ",
+                      )}
+                      {authors[0].model !== "Codex" &&
+                        retry !== "0" &&
+                        t(
+                          "При исправлении основной исполнитель получит конец журнала тестов. ",
+                          "The primary receives the end of the test log for repairs. ",
+                        )}
+                    </span>
+                  )}
                   {paidPlan &&
                     t("Разрешаю планирование через ", "Allow planning via ")}
                   {paidPlan && planner}{" "}
@@ -507,6 +724,15 @@ export function Tools(p: Props) {
                     className="primary"
                     disabled={
                       !consent ||
+                      !!estimateError ||
+                      !cap.trim() ||
+                      !Number.isSafeInteger(capValue) ||
+                      capValue < 0 ||
+                      capValue > 1000000000 ||
+                      overlap ||
+                      scoped.some(
+                        (a) => !a.preview?.length || !keys[a.model]?.trim(),
+                      ) ||
                       (paidPlan && !keys[planner]?.trim()) ||
                       !goal.trim() ||
                       (!!reviewer && !keys[reviewer]?.trim()) ||

@@ -116,7 +116,7 @@ pub async fn request(model: &str, key: &str, body: &str, cache: bool) -> Res<Rep
     let builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(120));
-    let c = if model == "Ollama" {
+    let c = if cfg!(test) || model == "Ollama" {
         builder.no_proxy()
     } else {
         builder
@@ -134,8 +134,19 @@ pub async fn request(model: &str, key: &str, body: &str, cache: bool) -> Res<Rep
  "Ollama"=>c.post("http://127.0.0.1:11434/api/chat").json(&json!({"model":key,"stream":false,"messages":[{"role":"user","content":body}],"options":{"num_predict":2048}})),
  _=>return Err("Unknown advisor".into())
  };
-    let resp = req
-        .send()
+    let request = req
+        .build()
+        .map_err(|_| format!("{model} · Invalid request"))?;
+    #[cfg(test)]
+    let request = {
+        let mut request = request;
+        // Test binaries only connect to a loopback fixture, never a provider.
+        let port = key.parse::<u16>().map_err(|_| "Missing test endpoint")?;
+        *request.url_mut() = format!("http://127.0.0.1:{port}/").parse().unwrap();
+        request
+    };
+    let resp = c
+        .execute(request)
         .await
         .map_err(|_| format!("{model} · Network error"))?;
     if !resp.status().is_success() {
@@ -149,6 +160,111 @@ pub async fn request(model: &str, key: &str, body: &str, cache: bool) -> Res<Rep
 pub fn used(state: &Engine) -> Res<u64> {
     state.db.lock().unwrap().query_row("SELECT COALESCE(sum(coalesce(json_extract(data,'$.cost'),0)+coalesce(json_extract(data,'$.held'),0)),0) FROM jobs",[],|r|r.get(0)).map_err(err)
 }
+pub struct Ticket {
+    hash: Option<String>,
+    cached: Option<Reply>,
+    pub price: u64,
+}
+
+impl Ticket {
+    pub fn prepare(
+        state: &Engine,
+        project: &str,
+        model: &str,
+        key: &str,
+        body: &str,
+        cache: bool,
+    ) -> Res<Self> {
+        if key.trim().is_empty() || body.len() > 200000 {
+            return Err(format!("{model} · Missing credential or context too large"));
+        }
+        let price = quote(model, body)?;
+        let hash = cache.then(|| {
+            editor::digest(format!(
+                "v2:{project}:{model}:{}:{body}",
+                if model == "Ollama" { key } else { "" }
+            ))
+        });
+        if let Some(id) = &hash {
+            let hit = state.db.lock().unwrap().query_row(
+                "SELECT answer FROM reviews WHERE hash=?",
+                [id],
+                |r| r.get::<_, String>(0),
+            );
+            if let Ok(saved) = hit {
+                let mut result: Reply = serde_json::from_str(&saved).map_err(err)?;
+                result.cost = 0;
+                result.cached = result.input;
+                result.written = 0;
+                result.output = 0;
+                return Ok(Self {
+                    hash,
+                    cached: Some(result),
+                    price: 0,
+                });
+            }
+        }
+        Ok(Self {
+            hash,
+            cached: None,
+            price,
+        })
+    }
+    pub fn hit(&self) -> bool {
+        self.cached.is_some()
+    }
+    pub async fn send(
+        &self,
+        model: &str,
+        key: &str,
+        body: &str,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Res<Reply> {
+        if *stop.borrow() {
+            return Err("Cancelled before request".into());
+        }
+        if let Some(hit) = &self.cached {
+            return Ok(hit.clone());
+        }
+        tokio::select! {r=request(model,key.trim(),body,self.hash.is_some())=>r,_=stop.changed()=>Err("Stopped".into())}
+    }
+    pub fn settle(&self, j: &mut Job, response: &Res<Reply>) {
+        match response {
+            Ok(r) => {
+                j.cost += r.cost;
+                j.held -= self.price;
+            }
+            Err(e)
+                if e == "Cancelled before request"
+                    || ["400", "401", "403", "404", "429"]
+                        .iter()
+                        .any(|c| e.contains(&format!("HTTP {c} "))) =>
+            {
+                j.held -= self.price
+            }
+            Err(_) => {} // Unknown outcome: retain only this request's reservation.
+        }
+    }
+    pub fn remember(&self, state: &Engine, reply: &Reply) {
+        if let Some(id) = &self.hash {
+            if !self.hit() {
+                let _ = state.db.lock().unwrap().execute(
+                    "INSERT OR REPLACE INTO reviews VALUES(?,?)",
+                    params![id, json!(reply).to_string()],
+                );
+            }
+        }
+    }
+}
+
+pub fn reserve(state: &Engine, j: &mut Job, total: u64, limit: u64) -> Res<()> {
+    if total > 0 && used(state)?.saturating_add(total) > limit {
+        return Err("Превышен бюджет / Budget exceeded".into());
+    }
+    j.held += total;
+    Ok(())
+}
+
 pub async fn ask(
     state: &Engine,
     j: &mut Job,
@@ -162,60 +278,18 @@ pub async fn ask(
     if *stop.borrow() {
         return Err("Stopped".into());
     }
-    if key.trim().is_empty() || body.len() > 200000 {
-        return Err("Missing credential or context too large".into());
-    }
-    let price = quote(model, body)?;
-    let hash = editor::digest(format!(
-        "v2:{}:{model}:{}:{body}",
-        j.project,
-        if model == "Ollama" { key } else { "" }
-    ));
-    if cache {
-        let hit = state.db.lock().unwrap().query_row(
-            "SELECT answer FROM reviews WHERE hash=?",
-            [&hash],
-            |r| r.get::<_, String>(0),
-        );
-        if let Ok(saved) = hit {
-            let mut result: Reply = serde_json::from_str(&saved).map_err(err)?;
-            result.cost = 0;
-            result.cached = result.input;
-            result.written = 0;
-            result.output = 0;
-            return Ok(result);
-        }
-    }
-    if price > 0 && used(state)?.saturating_add(price) > limit {
-        return Err("Превышен бюджет / Budget exceeded".into());
-    }
-    j.held = price;
+    let ticket = Ticket::prepare(state, &j.project, model, key, body, cache)?;
+    reserve(state, j, ticket.price, limit)?;
     j.stage = "reviewing".into();
     j.error.clear();
     state.save(j, false)?;
-    let response = tokio::select! {r=request(model,key.trim(),body,cache)=>r,_=stop.changed()=>Err("Stopped".into())};
-    match response {
-        Ok(r) => {
-            j.cost += r.cost;
-            j.held = 0;
-            if cache {
-                let _ = state.db.lock().unwrap().execute(
-                    "INSERT OR REPLACE INTO reviews VALUES(?,?)",
-                    params![hash, json!(r).to_string()],
-                );
-            }
-            Ok(r)
-        }
-        Err(e) => {
-            if ["400", "401", "403", "404", "429"]
-                .iter()
-                .any(|c| e.contains(&format!("HTTP {c} ")))
-            {
-                j.held = 0
-            }
-            Err(e)
-        }
+    let response = ticket.send(model, key, body, stop).await;
+    ticket.settle(j, &response);
+    if let Ok(r) = &response {
+        ticket.remember(state, r)
     }
+    state.save(j, false)?;
+    response
 }
 #[derive(Deserialize)]
 pub struct Member {
@@ -329,6 +403,28 @@ mod tests {
         .unwrap();
         assert_eq!((hit.cost, hit.cached), (0, 42));
         assert_eq!(used(&e).unwrap(), 1000);
+    }
+    #[test]
+    fn only_uncertain_charges_remain_held() {
+        let folder = tempfile::tempdir().unwrap();
+        let e = Engine::open(folder.path().to_owned()).unwrap();
+        let a = Ticket::prepare(&e, "project", "Claude", "example", "one", false).unwrap();
+        let b = Ticket::prepare(&e, "project", "Gemini", "example", "two", false).unwrap();
+        let mut j = Job::default();
+        reserve(&e, &mut j, a.price + b.price, 100_000).unwrap();
+        b.settle(&mut j, &Err("Stopped".into()));
+        a.settle(
+            &mut j,
+            &Ok(Reply {
+                text: "ok".into(),
+                input: 10,
+                output: 20,
+                cached: 0,
+                written: 0,
+                cost: 330,
+            }),
+        );
+        assert_eq!((j.cost, j.held), (330, b.price));
     }
     #[test]
     fn usage() {

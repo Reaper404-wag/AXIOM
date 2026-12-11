@@ -1,3 +1,4 @@
+import { workerKeys } from "./Authors";
 import Studio, { Rich } from "./Studio";
 import { Board, Feedback, Meta } from "./Board";
 import { Tools, Accounts, models, Keys, cost } from "./Tools";
@@ -158,6 +159,7 @@ function App() {
     [skillSet, skills] = useState<string[]>([]),
     [toolbox, tools] = useState(""),
     [amount, charge] = useState(""),
+    [resumeCap, setResumeCap] = useState(""),
     [fromPlan, approvePlan] = useState(false);
   const key = keys[model] || "";
   function api(v: string) {
@@ -425,13 +427,13 @@ function App() {
       ...j.metadata.spec,
       id: crypto.randomUUID(),
       origin: j.id,
+      run_limit: Math.floor(+resumeCap * 1e6),
       budget: Math.floor(+budget * 1e6),
     };
     perform(spec.id, () =>
       invoke("launch", {
         spec,
-        key: keys[spec.reviewer] || "",
-        plannerKey: keys[spec.planner] || "",
+        keys: workerKeys(spec, keys),
       }),
     );
   }
@@ -579,7 +581,7 @@ function App() {
           <aside>
             <div className="brand">
               <Logo />
-              AXIOM <small>0.5</small>
+              AXIOM <small>0.6</small>
             </div>
             <button
               className="new"
@@ -735,7 +737,13 @@ function App() {
                     </details>
                   )}
                   {j.metadata?.spec && (
-                    <Board t={t} board={j.metadata} active={!!active} />
+                    <Board
+                      t={t}
+                      board={j.metadata}
+                      active={!!active}
+                      cost={j.cost}
+                      held={j.held}
+                    />
                   )}
                   {active && j.stage === "codex" && (
                     <Feedback id={j.id} t={t} />
@@ -771,7 +779,9 @@ function App() {
                               ? t("Обзор", "Overview")
                               : v === "review"
                                 ? j.payout?.model || "Review"
-                                : v}
+                                : j.mode === "mission"
+                                  ? t("Исполнители", "Workers")
+                                  : v}
                           </button>
                         ),
                       )}
@@ -784,7 +794,9 @@ function App() {
                           ? t("Локальная демонстрация", "Local demo")
                           : j.mode === "council"
                             ? t("Независимые ответы", "Independent replies")
-                            : j.engine_model || "Codex"}
+                            : j.mode === "mission"
+                              ? t("Отчёты исполнителей", "Worker reports")
+                              : j.engine_model || "Codex"}
                       </b>
                       <div className="answer">
                         {j.mode === "demo" ? (
@@ -887,7 +899,16 @@ function App() {
                         ) &&
                         !j.held &&
                         !j.metadata?.spec.demo && (
-                          <button onClick={() => show("resume")}>
+                          <button
+                            onClick={() => {
+                              setResumeCap(
+                                String(
+                                  (j.metadata?.spec.run_limit ?? 500000) / 1e6,
+                                ),
+                              );
+                              show("resume");
+                            }}
+                          >
                             <RotateCcw />
                             {t("Продолжить", "Resume")}
                           </button>
@@ -1102,6 +1123,7 @@ function App() {
       )}
       {toolbox && (
         <Tools
+          files={files?.files || []}
           t={t}
           path={path}
           keys={keys}
@@ -1173,12 +1195,29 @@ function App() {
               <>
                 <p>
                   {t(
-                    "В новой копии повторится незавершённый этап. Разрешаю снова запустить проверки и выбранное ревью.",
-                    "Restart unfinished step in a new copy. Authorize checks and configured review again.",
+                    "Незавершённый этап повторится с новым бюджетом запуска. Разрешаю передать выбранным моделям их файлы и контекст, при исправлении — журнал проверки. Подтверждаю повторные проверки и ревью.",
+                    "Restart the incomplete step with a new run budget. I authorize sending selected files, context and repair logs to the configured models, running checks and review again.",
                   )}
                 </p>
                 <pre>{JSON.stringify(j.metadata.spec, null, 2)}</pre>
-                <button className="primary" onClick={resume}>
+                <label>
+                  {t("Бюджет повторного запуска, USD", "Restart budget, USD")}
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={resumeCap}
+                    min={0}
+                    max={1000}
+                    onChange={(e) => setResumeCap(e.target.value)}
+                  />
+                </label>
+                <button
+                  disabled={
+                    !resumeCap || !(+resumeCap >= 0 && +resumeCap <= 1000)
+                  }
+                  className="primary"
+                  onClick={resume}
+                >
                   {t("Возобновить", "Resume")}
                 </button>
               </>

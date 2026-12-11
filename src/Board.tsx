@@ -12,6 +12,8 @@ import {
 import { Rich, T } from "./Studio";
 
 export type Spec = {
+  authors?: import("./Authors").Author[];
+  run_limit?: number;
   planner: string;
   project: string;
   task: string;
@@ -35,6 +37,9 @@ export type Meta = {
   attempts: number;
 };
 type Agent = {
+  engine_model: string;
+  payout?: { cost: number };
+  metadata?: { files?: string[]; cacheHit?: boolean };
   id: string;
   stage: string;
   mode: string;
@@ -113,19 +118,29 @@ function AgentRow({
         {agent.mode === "plan" ? <Workflow /> : <Network />}
         <b>
           {agent.mode === "plan"
-            ? t("Координатор", "Planner")
-            : (demo ? t("Демо ", "Demo ") : "Codex ") + id.slice(-2)}
+            ? t("План · ", "Plan · ") + (agent.engine_model || "Codex")
+            : (demo
+                ? t("Демо ", "Demo ")
+                : (agent.engine_model || "Codex") + " ") + id.slice(-2)}
         </b>
         <span>{agent.task}</span>
         <div className="grow" />
         <small>
           {!active && agent.stage === "codex" ? "interrupted" : agent.stage} ·{" "}
           {agent.tokens.toLocaleString()}
+          {agent.metadata?.cacheHit
+            ? t(" · кеш", " · cached")
+            : agent.payout?.cost != null
+              ? " · $" + (agent.payout.cost / 1e6).toFixed(4)
+              : ""}
         </small>
       </button>
       {expanded && (
         <section>
           <p>{agent.task}</p>
+          {agent.metadata?.files && (
+            <code>{agent.metadata.files.join(" · ")}</code>
+          )}
           {active && agent.stage === "codex" && <Feedback id={id} t={t} />}
           {agent.messages?.map((s, i) => (
             <p key={i}>↳ {s}</p>
@@ -143,8 +158,12 @@ export function Board({
   t,
   board,
   active,
+  cost,
+  held,
 }: {
   t: T;
+  cost: number;
+  held: number;
   board: Meta;
   active: boolean;
 }) {
@@ -161,6 +180,20 @@ export function Board({
         <Clock3 />
         {board.spec.minutes} min
       </div>
+      {!board.spec.demo && board.spec.run_limit != null && (
+        <div className="runmeter">
+          <small>
+            API · ${(cost / 1e6).toFixed(4)} / $
+            {(board.spec.run_limit / 1e6).toFixed(2)}
+            {held > 0 &&
+              " · " + t("резерв", "held") + " $" + (held / 1e6).toFixed(4)}
+          </small>
+          <progress
+            max={Math.max(1, board.spec.run_limit)}
+            value={cost + held}
+          />
+        </div>
+      )}
       {board.waves.map((group, i) => (
         <div
           className={
@@ -170,7 +203,16 @@ export function Board({
           key={i}
         >
           <b>{i < board.cursor ? <Check /> : i + 1}</b>
-          <span>{group.join("  /  ")}</span>
+          <span>
+            {group.map((step, k) => (
+              <div key={k}>
+                {board.spec.authors?.[k] && (
+                  <strong>{board.spec.authors[k].model} · </strong>
+                )}
+                {step}
+              </div>
+            ))}
+          </span>
         </div>
       ))}
       {board.agents.map((id) => (

@@ -198,7 +198,7 @@ pub fn run() -> Res<()> {
             };
             let rt = tokio::runtime::Runtime::new().map_err(err)?;
             let id = rt.block_on(async {
-                let job = mission::begin(&e, spec, String::new(), String::new());
+                let job = mission::begin(&e, spec, Default::default());
                 tokio::pin!(job);
                 tokio::select! {r=&mut job=>r,_=tokio::signal::ctrl_c()=>{
                 if let Some((_,tx))=e.active.lock().unwrap().as_ref(){tx.send_replace(true);}
