@@ -581,7 +581,7 @@ function App() {
           <aside>
             <div className="brand">
               <Logo />
-              AXIOM <small>0.6</small>
+              AXIOM <small>0.7</small>
             </div>
             <button
               className="new"
@@ -952,10 +952,19 @@ function App() {
                           </button>
                         )}
                       {j.mode === "plan" && j.stage === "done" && (
-                        <button onClick={() => panel("mission", true)}>
-                          <Network />
-                          {t("Передать команде", "Assign to team")}
-                        </button>
+                        <>
+                          <button
+                            className="primary"
+                            onClick={() => panel("router", true)}
+                          >
+                            <Network />
+                            {t("Подобрать команду", "Choose team")}
+                          </button>
+                          <button onClick={() => panel("mission", true)}>
+                            <Network />
+                            {t("Настроить вручную", "Set up manually")}
+                          </button>
+                        </>
                       )}
                       {j.stage === "reviewed" && (
                         <button onClick={() => show("revise")}>

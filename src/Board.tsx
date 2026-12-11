@@ -1,3 +1,4 @@
+import { RouteView, type Route } from "./Routing";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -12,6 +13,7 @@ import {
 import { Rich, T } from "./Studio";
 
 export type Spec = {
+  route?: Route;
   authors?: import("./Authors").Author[];
   run_limit?: number;
   planner: string;
@@ -194,6 +196,12 @@ export function Board({
           />
         </div>
       )}
+      {board.spec.route && (
+        <details>
+          <summary>{t("Как выбрана команда", "Team selection")}</summary>
+          <RouteView plan={board.spec.route} t={t} />
+        </details>
+      )}
       {board.waves.map((group, i) => (
         <div
           className={
@@ -206,8 +214,14 @@ export function Board({
           <span>
             {group.map((step, k) => (
               <div key={k}>
-                {board.spec.authors?.[k] && (
-                  <strong>{board.spec.authors[k].model} · </strong>
+                {board.spec.route ? (
+                  <strong>
+                    {board.spec.route.groups[i]?.[k]?.author.model} ·{" "}
+                  </strong>
+                ) : (
+                  board.spec.authors?.[k] && (
+                    <strong>{board.spec.authors[k].model} · </strong>
+                  )
                 )}
                 {step}
               </div>

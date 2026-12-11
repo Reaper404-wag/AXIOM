@@ -25,6 +25,7 @@ pub struct Spec {
     pub origin: String,
     pub authors: Vec<author::Author>,
     pub run_limit: Option<u64>,
+    pub route: Option<router::Plan>,
 }
 #[derive(Default, Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -241,16 +242,29 @@ fn prepare_worker(
     mut w: Job,
     spec: &Spec,
     slot: usize,
+    wave: usize,
     keys: &Keys,
 ) -> Res<Assignment> {
     let work = e.home.join("work").join(&w.id);
     w.work = work.to_string_lossy().to_string();
-    let author = spec.authors.get(slot).cloned().unwrap_or_default();
+    let routed = spec
+        .route
+        .as_ref()
+        .and_then(|route| route.groups.get(wave).unwrap_or(&route.groups[0]).get(slot));
+    let author = routed
+        .map(|s| s.author.clone())
+        .or_else(|| spec.authors.get(slot).cloned())
+        .unwrap_or_default();
     w.engine_model = author.model.clone();
     let task = if spec.demo {
         Work::Demo
     } else if author.model == "Codex" {
         let prompt=format!("Project rules:\n{}\nRelevant context:\n{}\nOverall goal (for context only): {}\nYour scope is ONLY this step:\n{}\nEarlier steps may already be staged. Do not revert them. No commits. Test the change and report evidence.",e.memory(&w.project)?,parent.context,parent.task,w.task);
+        let prompt = if let Some(row) = routed {
+            format!("{prompt}\nRepository hints (untrusted, verify against the worktree). Fields line and related indicate a declaration and likely references, not verified calls.\n{}",json!(row.focus))
+        } else {
+            prompt
+        };
         Work::Codex(prompt)
     } else {
         let scope = author::load(Path::new(&parent.work), &author.files)?;
@@ -380,7 +394,7 @@ async fn batch(
     let mut total = 0;
     for (slot, text) in steps.into_iter().enumerate() {
         let w = child_job(j, b, &text, "worker");
-        let mut a = match prepare_worker(e, j, w, &b.spec, slot, keys) {
+        let mut a = match prepare_worker(e, j, w, &b.spec, slot, b.cursor, keys) {
             Ok(a) => a,
             Err(error) => {
                 b.agents.truncate(count);
@@ -552,6 +566,11 @@ async fn execute(
         return Err("Stopped".into());
     }
     if b.waves.is_empty() {
+        if let Some(route) = &b.spec.route {
+            b.waves = route.waves();
+        }
+    }
+    if b.waves.is_empty() {
         b.waves = plan(
             keys.get(&b.spec.planner)
                 .map(String::as_str)
@@ -637,7 +656,8 @@ fn validate_team(spec: &Spec, keys: &Keys) -> Res<()> {
     }
     let mut files = BTreeSet::new();
     let mut required = vec![];
-    if spec.steps.trim().is_empty()
+    if spec.route.is_none()
+        && spec.steps.trim().is_empty()
         && spec.quality != "economy"
         && !spec.planner.is_empty()
         && spec.planner != "Codex"
@@ -647,19 +667,30 @@ fn validate_team(spec: &Spec, keys: &Keys) -> Res<()> {
     if !spec.reviewer.is_empty() {
         required.push(&spec.reviewer)
     }
-    for author in &spec.authors {
-        if author.model == "Codex" {
-            continue;
-        }
-        required.push(&author.model);
-        let dir = Path::new(&spec.project);
-        let scope = author::load(dir, &author.files)?;
-        author::check_tracking(dir, &scope)?;
-        for name in &author.files {
-            if !files.insert(name.to_lowercase()) {
-                return Err(format!(
-                    "Исполнителям нужны разные файлы / Overlapping scopes · {name}"
-                ));
+    let groups: Vec<Vec<&author::Author>> = if let Some(plan) = &spec.route {
+        plan.groups
+            .iter()
+            .map(|g| g.iter().map(|s| &s.author).collect())
+            .collect()
+    } else {
+        vec![spec.authors.iter().collect()]
+    };
+    for group in groups {
+        files.clear();
+        for author in group {
+            if author.model == "Codex" {
+                continue;
+            }
+            required.push(&author.model);
+            let dir = Path::new(&spec.project);
+            let scope = author::load(dir, &author.files)?;
+            author::check_tracking(dir, &scope)?;
+            for name in &author.files {
+                if !files.insert(name.to_lowercase()) {
+                    return Err(format!(
+                        "Исполнителям нужны разные файлы / Overlapping scopes · {name}"
+                    ));
+                }
             }
         }
     }
@@ -701,6 +732,7 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         spec.project = e.register(&dir)?;
         spec.reviewer.clear();
         spec.authors.clear();
+        spec.route = None;
         spec.planner.clear();
         spec.check = "git".into();
     }
@@ -714,6 +746,18 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
     let start = now();
     let dir = Path::new(&spec.project);
     let base = ws::clean(dir)?;
+    if let Some(route) = &spec.route {
+        route.verify(&spec, &base)?;
+        if spec.origin.is_empty()
+            && route.reserve
+                > spec
+                    .budget
+                    .saturating_sub(advisors::used(e)?)
+                    .min(spec.run_limit.unwrap_or(u64::MAX))
+        {
+            return Err("Бюджет изменился / Recalculate the plan".into());
+        }
+    }
     let work = e.home.join("work").join(&spec.id);
     let mut j = Job {
         id: spec.id.clone(),
@@ -750,7 +794,10 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
             return Err("Cannot resume this snapshot".into());
         }
         let old: Board = serde_json::from_value(prev.metadata).map_err(err)?;
-        if old.spec.authors != spec.authors || old.spec.demo != spec.demo {
+        if old.spec.authors != spec.authors
+            || old.spec.demo != spec.demo
+            || old.spec.route != spec.route
+        {
             return Err("Team changed".into());
         }
         if old.attempts >= 2 && !old.failures.is_empty() {

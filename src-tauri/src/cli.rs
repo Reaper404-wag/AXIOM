@@ -153,9 +153,9 @@ pub fn run() -> Res<()> {
             println!("{}", json!(j));
             return Ok(());
         }
-        "mission" | "demo" | "index" | "search" => {}
+        "mission" | "demo" | "index" | "search" | "route" => {}
         _ => {
-            println!("AXIOM · {}\ndoctor | list | show ID | tui | demo | index DIR | search DIR WORDS | mission DIR TASK --run\nmission uses your Codex subscription in a trusted, clean Git repository. The CLI never applies a patch automatically.",env!("CARGO_PKG_VERSION"));
+            println!("AXIOM · {}\ndoctor | list | show ID | tui | demo | index DIR | search DIR WORDS | route DIR TASK | mission DIR TASK --run\nmission uses your Codex subscription in a trusted, clean Git repository. The CLI never applies a patch automatically.",env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
     }
@@ -170,6 +170,20 @@ pub fn run() -> Res<()> {
         project = e.register(&std::path::absolute(dir).map_err(err)?)?;
     }
     match command {
+        "route" => {
+            let spec = mission::Spec {
+                project,
+                task: args.get(2).ok_or("Task required")?.clone(),
+                quality: "balanced".into(),
+                budget: advisors::used(&e)?.saturating_add(500_000),
+                run_limit: Some(500_000),
+                parallel: true,
+                cache: true,
+                ..Default::default()
+            };
+            let pool = ["Codex", "Claude", "Gemini", "DeepSeek"].map(String::from);
+            println!("{}", json!(router::propose(&e, &spec, &pool, "")?));
+        }
         "index" => println!("{}", context::refresh(&e, &project)?),
         "search" => println!(
             "{}",

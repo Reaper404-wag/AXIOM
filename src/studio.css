@@ -581,3 +581,112 @@ aside .scroll {
 .forecast .row:last-of-type b {
   color: #d9c6ff;
 }
+
+.toolkit .autoroute {
+  width: 100%;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  color: #d4c2fb;
+  background: #272332;
+  border: 1px solid #403549;
+}
+.toolkit .roster {
+  margin: 14px 0;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.roster button {
+  font-size: 12px;
+  padding: 7px 10px;
+  border: 1px solid #35353e;
+}
+.roster button.chosen {
+  border-color: #6e5c92;
+  background: #30293e;
+  color: #e5d7ff;
+}
+.roster svg {
+  width: 13px;
+  height: 13px;
+}
+.routeview {
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+}
+.routeview .group {
+  border-left: 1px solid #43394f;
+  padding-left: 14px;
+  margin: 12px 0;
+}
+.routeview .assignment {
+  margin: 6px 0;
+  padding: 14px;
+  background: #131419;
+  border: 1px solid #35333e;
+  border-radius: 10px;
+}
+.assignment b,
+.assignment summary {
+  color: #cdb6f8;
+}
+.assignmentTitle {
+  font-size: 14px;
+  margin: 9px 0;
+  white-space: pre-wrap;
+  max-height: 135px;
+  overflow: auto;
+}
+.assignment details {
+  font-size: 12px;
+  margin: 10px 0 0;
+}
+.assignment summary {
+  cursor: pointer;
+}
+.assignment details small,
+.assignment .filetag {
+  display: block;
+  margin: 6px 0;
+  font-size: 12px;
+  color: #acabb7;
+}
+.assignment .tags {
+  margin: 6px 0;
+  flex-wrap: wrap;
+}
+.assignment .tags button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.assignment .rank {
+  display: flex;
+  align-items: center;
+  margin: 5px 0;
+  gap: 6px;
+}
+.assignment .rank > svg,
+.assignment .rank > span {
+  width: 14px;
+  height: 14px;
+  color: #b29ae0;
+}
+.assignment .related {
+  padding: 6px 0;
+  border-top: 1px solid #303038;
+}
+.assignment .related small {
+  margin-left: 8px;
+}
+
+.splitGoal {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid #373740;
+  border-radius: 10px;
+}
+.splitGoal summary {
+  cursor: pointer;
+  color: #cdb6f8;
+  font-size: 13px;
+}

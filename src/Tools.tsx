@@ -1,3 +1,4 @@
+import { Routing } from "./Routing";
 import { Writer, initialLane, workerKeys, Lane } from "./Authors";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -90,7 +91,7 @@ export function Accounts({
     </>
   );
 }
-type Props = {
+export type Props = {
   files: string[];
   t: T;
   path: string;
@@ -114,7 +115,17 @@ export function Tools(p: Props) {
   const { t, path, keys, change, close, submit } = p;
   const [tab, go] = useState(p.initial),
     [goal, set] = useState(p.goal),
-    [steps, split] = useState(""),
+    [steps, split] = useState(() =>
+      p.initial === "router" && p.plan
+        ? p.plan
+            .split(/\r?\n/)
+            .map((line) =>
+              line.match(/^\s*(?:[-*]\s*)?STEP:\s*(.+)$/i)?.[1]?.trim(),
+            )
+            .filter(Boolean)
+            .join("\n")
+        : "",
+    ),
     [minutes, duration] = usePref("duration", "30"),
     [retry, retries] = usePref("retry", "1"),
     [check, test] = usePref("check", "git"),
@@ -153,6 +164,7 @@ export function Tools(p: Props) {
   useEffect(refresh, [path]);
   const titles: Record<string, string> = {
     mission: t("Миссия", "Mission"),
+    router: t("Автоподбор", "Auto team"),
     council: t("Совет", "Council"),
     context: t("Знания", "Knowledge"),
     skills: t("Навыки", "Skills"),
@@ -352,7 +364,9 @@ export function Tools(p: Props) {
                 agree(false);
               }}
             >
-              {v === "mission" ? (
+              {v === "router" ? (
+                <Layers />
+              ) : v === "mission" ? (
                 <Network />
               ) : v === "council" ? (
                 <Users />
@@ -382,6 +396,25 @@ export function Tools(p: Props) {
             </button>
           </div>
           <div className="scroll toolkit">
+            {tab === "router" && (
+              <>
+                {input}
+                {p.plan && (
+                  <details>
+                    <summary>{t("Утверждённый план", "Approved plan")}</summary>
+                    <Rich value={p.plan} />
+                  </details>
+                )}
+                <Routing
+                  p={p}
+                  goal={goal}
+                  steps={steps}
+                  editSteps={split}
+                  models={models}
+                  connect={() => go("accounts")}
+                />
+              </>
+            )}
             {tab === "mission" && (
               <>
                 <div className="seg">
@@ -407,6 +440,21 @@ export function Tools(p: Props) {
                   ))}
                 </div>
                 {input}
+                <button
+                  className="autoroute"
+                  onClick={() => {
+                    agree(false);
+                    go("router");
+                  }}
+                >
+                  <Layers />
+                  {t(
+                    "Подобрать модели и файлы для задачи",
+                    "Suggest models and files",
+                  )}
+                  <div className="grow" />
+                  <ArrowRight />
+                </button>
                 {quality !== "economy" && !steps.trim() && (
                   <label>
                     {t("Координатор", "Coordinator")}

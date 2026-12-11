@@ -2,10 +2,12 @@ mod advisors;
 mod author;
 mod bridge;
 pub mod cli;
+mod code_map;
 mod context;
 mod editor;
 mod mission;
 mod providers;
+mod router;
 mod workspace;
 
 use rusqlite::{params, Connection};
@@ -304,7 +306,7 @@ async fn run_job(engine: &Engine, j: &mut Job, rx: &mut watch::Receiver<bool>) -
         let action = if j.mode == "ask" {
             "Answer questions, investigate code. No edits."
         } else if plan {
-            "Plan only. Clarify assumptions, steps and tests. Do not edit."
+            "Plan only. Do not edit. Inspect the repo, briefly state assumptions and tests. End with 1 to 8 concrete implementation steps in the user's language. Start each step on its own line with the literal prefix STEP: and include exact repository-relative paths and acceptance criteria. No bullets or Markdown on these lines. Keep steps self-contained and use one line per step."
         } else {
             "Implement the requested change. Run appropriate local tests if available."
         };
@@ -548,6 +550,7 @@ pub fn run() {
             context::learn,
             context::forget,
             author::inspect_scope,
+            router::route_mission,
             mission::forecast_mission,
             mission::launch,
             mission::steer,

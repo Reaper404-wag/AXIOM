@@ -8,11 +8,21 @@ type Item = { name: string; bytes: number | null };
 export type Lane = Author & { preview?: Item[] };
 export const initialLane = (): Lane => ({ model: "Codex", files: [] });
 export function workerKeys(
-  spec: { authors?: Author[]; reviewer: string; planner: string },
+  spec: {
+    authors?: Author[];
+    reviewer: string;
+    planner: string;
+    route?: import("./Routing").Route;
+  },
   keys: Record<string, string>,
 ) {
   return Object.fromEntries(
-    [spec.reviewer, spec.planner, ...(spec.authors || []).map((a) => a.model)]
+    [
+      spec.reviewer,
+      spec.planner,
+      ...(spec.authors || []).map((a) => a.model),
+      ...(spec.route?.groups.flat().map((s) => s.author.model) ?? []),
+    ]
       .filter((m) => m && m !== "Codex")
       .map((m) => [m, keys[m] || ""]),
   );
