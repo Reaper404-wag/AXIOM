@@ -1,3 +1,9 @@
+import {
+  Architecture,
+  Dependencies,
+  TaskGraph,
+  type Graph,
+} from "./Architecture";
 import { ReviewConsent, ReviewSettings } from "./Teamwork";
 import { Cadence, RecoverySettings } from "./Continuity";
 import React, { useEffect, useState } from "react";
@@ -48,6 +54,7 @@ export type Route = {
   indexed: number;
   reused: number;
   fingerprint: string;
+  graph?: Graph;
 };
 const money = (n: number) => "$" + (n / 1e6).toFixed(4);
 
@@ -194,6 +201,7 @@ export function RouteView({
         {t("В индексе", "Indexed")} {plan.indexed} ·{" "}
         {t("Без изменений", "Unchanged")} {plan.reused}
       </small>
+      {path && plan.graph && <TaskGraph t={t} plan={plan} />}
       {plan.groups.map((group, i) => (
         <div className="group" key={i}>
           <small>
@@ -214,6 +222,8 @@ export function Routing({
   goal,
   steps,
   editSteps,
+  graph,
+  setGraph,
   models,
   connect,
 }: {
@@ -221,6 +231,8 @@ export function Routing({
   goal: string;
   steps: string;
   editSteps: (s: string) => void;
+  graph: boolean;
+  setGraph: (b: boolean) => void;
   models: string[];
   connect: () => void;
 }) {
@@ -251,6 +263,7 @@ export function Routing({
     project: path,
     task: goal,
     steps,
+    graph,
     quality: policy,
     parallel,
     minutes: +minutes,
@@ -287,6 +300,7 @@ export function Routing({
   const valid =
     !!path &&
     !!goal.trim() &&
+    (graph ? !!steps.trim() : !/^\s*\+*\s*\[\s*\d/m.test(steps)) &&
     !!cap &&
     +cap >= 0 &&
     +cap <= 1000 &&
@@ -341,6 +355,20 @@ export function Routing({
   }
   return (
     <>
+      {path && (
+        <Architecture
+          key={path}
+          path={path}
+          t={t}
+          add={(name) =>
+            editSteps(
+              (steps.trimEnd() ? steps.trimEnd() + "\n" : "") +
+                t("Обновить ", "Update ") +
+                name,
+            )
+          }
+        />
+      )}
       <label>
         {t("Шаги · по одному на строку", "Steps · one per line")}
         <textarea
@@ -358,6 +386,31 @@ export function Routing({
           "Leave blank for one worker. Use exact paths or symbols. Planning refreshes the local index without model calls.",
         )}
       </small>
+      <section className="cadence">
+        <label className="consent">
+          <input
+            type="checkbox"
+            checked={graph}
+            onChange={(e) => setGraph(e.target.checked)}
+          />
+          {t("Граф задач", "Task graph")}
+        </label>
+        <small>
+          {t(
+            "AXIOM может менять порядок шагов. Общие файлы, вероятные связи по именам и неопределённые пути добавляют зависимости. Перед зависимым этапом AXIOM проверит результат.",
+            "AXIOM may reorder steps. Shared files, likely references and unknown scopes add dependencies. AXIOM verifies changes before starting dependent stages.",
+          )}
+        </small>
+        {graph && <Dependencies t={t} steps={steps} edit={editSteps} />}
+        {!graph && /^\s*\+*\s*\[\s*\d/m.test(steps) && (
+          <p className="warning">
+            {t(
+              "Включите граф для обработки номеров зависимостей.",
+              "Enable the graph to process dependency numbers.",
+            )}
+          </p>
+        )}
+      </section>
       {!steps.trim() &&
         !p.plan &&
         path &&
@@ -509,7 +562,13 @@ export function Routing({
           {t("Подключить ревьюера", "Connect reviewer")}
         </button>
       )}
-      <Cadence t={t} value={interval} set={cadence} check={check} />
+      <Cadence
+        graph={graph}
+        t={t}
+        value={interval}
+        set={cadence}
+        check={check}
+      />
       <RecoverySettings
         t={t}
         baseline={baseline}
@@ -524,10 +583,15 @@ export function Routing({
           checked={parallel}
           onChange={(e) => both(e.target.checked)}
         />
-        {t(
-          "Разрешаю объединять соседние независимые шаги в пары. По умолчанию шаги идут по очереди.",
-          "Pair adjacent independent steps. By default all steps run in order.",
-        )}
+        {graph
+          ? t(
+              "Разрешаю выполнять до двух независимых шагов одновременно.",
+              "Allow up to two independent steps at a time.",
+            )
+          : t(
+              "Разрешаю объединять соседние независимые шаги в пары. По умолчанию шаги идут по очереди.",
+              "Pair adjacent independent steps. By default all steps run in order.",
+            )}
       </label>
       {!path && (
         <p>{t("Сначала откройте Git-проект.", "Open a Git project first.")}</p>

@@ -226,6 +226,7 @@ export function Experience({ t, path }: { t: T; path: string }) {
 }
 
 export function Cadence({
+  graph = false,
   t,
   value,
   set,
@@ -233,6 +234,7 @@ export function Cadence({
 }: {
   t: T;
   value: number;
+  graph?: boolean;
   set: (v: number) => void;
   check: string;
 }) {
@@ -245,7 +247,14 @@ export function Cadence({
       <label>
         {t("Проверка и сохранение точки", "Verify and checkpoint")}
         <select value={value} onChange={(e) => set(+e.target.value)}>
-          <option value={0}>{t("Только в конце", "At the end")}</option>
+          <option value={0}>
+            {graph
+              ? t(
+                  "Перед зависимыми этапами и в конце",
+                  "Before dependent stages and at the end",
+                )
+              : t("Только в конце", "At the end")}
+          </option>
           <option value={1}>
             {t("После каждого этапа", "After every stage")}
           </option>
@@ -260,6 +269,12 @@ export function Cadence({
         </select>
       </label>
       <small>
+        {graph &&
+          value > 0 &&
+          t(
+            "Перед зависимыми этапами выполняется дополнительная проверка. ",
+            "Extra checks run before dependent stages. ",
+          )}
         {value > 0
           ? t(
               "До 60 шагов. После успешной проверки работа продолжится. Приложение должно оставаться открытым. Каждая копия занимает место на диске.",

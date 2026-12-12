@@ -153,9 +153,10 @@ pub fn run() -> Res<()> {
             println!("{}", json!(j));
             return Ok(());
         }
-        "mission" | "demo" | "index" | "search" | "route" | "experience" => {}
+        "mission" | "demo" | "index" | "search" | "route" | "graph" | "architecture"
+        | "experience" => {}
         _ => {
-            println!("AXIOM · {}\ndoctor | list | show ID | tui | demo | index DIR | search DIR WORDS | experience DIR [QUERY] | route DIR TASK | mission DIR TASK --run\nmission uses your Codex subscription in a trusted, clean Git repository. The CLI never applies a patch automatically.",env!("CARGO_PKG_VERSION"));
+            println!("AXIOM · {}\ndoctor | list | show ID | tui | demo | index DIR | search DIR WORDS | experience DIR [QUERY] | route DIR TASK | graph DIR GOAL STEP... | architecture DIR [FILE] | mission DIR TASK --run\nmission uses your Codex subscription in a trusted, clean Git repository. The CLI never applies a patch automatically.",env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
     }
@@ -170,10 +171,20 @@ pub fn run() -> Res<()> {
         project = e.register(&std::path::absolute(dir).map_err(err)?)?;
     }
     match command {
-        "route" => {
+        "architecture" => println!(
+            "{}",
+            code_map::inspect(&e, &project, args.get(2).map(String::as_str), true)?
+        ),
+        "route" | "graph" => {
             let spec = mission::Spec {
                 project,
                 task: args.get(2).ok_or("Task required")?.clone(),
+                graph: command == "graph",
+                steps: if command == "graph" {
+                    args[3..].join("\n")
+                } else {
+                    String::new()
+                },
                 quality: "balanced".into(),
                 budget: advisors::used(&e)?.saturating_add(500_000),
                 run_limit: Some(500_000),

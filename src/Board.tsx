@@ -1,3 +1,4 @@
+import { TaskGraph } from "./Architecture";
 import { RunDetails } from "./Teamwork";
 import { Checkpoints, Decisions, type Decision, type Gate } from "./Continuity";
 import { RouteView, type Route } from "./Routing";
@@ -18,6 +19,7 @@ export type Spec = {
   id: string;
   interval?: number;
   route?: Route;
+  graph?: boolean;
   authors?: import("./Authors").Author[];
   run_limit?: number;
   planner: string;
@@ -282,6 +284,9 @@ export function Board({
       )}
       {!board.spec.demo && <Decisions board={board} t={t} active={active} />}
       <RunDetails t={t} board={board} />
+      {board.spec.route?.graph && (
+        <TaskGraph t={t} plan={board.spec.route} board={board} />
+      )}
       {board.spec.route && (
         <details>
           <summary>{t("Как выбрана команда", "Team selection")}</summary>

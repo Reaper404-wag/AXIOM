@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default, Debug)]
 pub struct Map {
     files: BTreeMap<String, Doc>,
+    uses: BTreeMap<String, BTreeMap<String, String>>,
     edges: BTreeMap<String, BTreeMap<String, String>>,
 }
 #[derive(Default, Debug)]
@@ -148,6 +149,10 @@ impl Map {
                 if owner == &name || !found.insert(owner) {
                     continue;
                 }
+                map.uses
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(owner.clone(), token.into());
                 for (from, to) in [(&name, owner), (owner, &name)] {
                     let links = map.edges.entry(from.clone()).or_default();
                     if links.len() < 64 {
@@ -160,6 +165,13 @@ impl Map {
             }
         }
         Ok(map)
+    }
+    pub fn reference(&self, a: &str, b: &str) -> Option<&str> {
+        self.uses
+            .get(a)
+            .and_then(|v| v.get(b))
+            .or_else(|| self.uses.get(b).and_then(|v| v.get(a)))
+            .map(String::as_str)
     }
     pub fn linked(&self, a: &str, b: &str) -> bool {
         a == b
@@ -241,5 +253,94 @@ impl Map {
         ranks.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.name.cmp(&b.1.name)));
         // Preserve all explicit paths (up to one beyond the scope limit) for routing.
         Ok(ranks.into_iter().take(9).map(|(_, m)| m).collect())
+    }
+}
+
+impl Map {
+    fn view(&self, selected: Option<&str>) -> Res<Value> {
+        let mut users: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+        for (src, deps) in &self.uses {
+            for (dest, symbol) in deps {
+                users.entry(dest).or_default().push((src, symbol));
+            }
+        }
+        let paths: Vec<_> = self
+            .files
+            .keys()
+            .map(|name| {
+                (
+                    name,
+                    users.get(name.as_str()).map_or(0, Vec::len),
+                    self.uses.get(name).map_or(0, BTreeMap::len),
+                )
+            })
+            .collect();
+        let name = selected.or_else(|| {
+            paths
+                .iter()
+                .max_by_key(|(_, incoming, outgoing)| (*incoming, *outgoing))
+                .map(|(s, _, _)| s.as_str())
+        });
+        let Some(name) = name else {
+            return Ok(json!({"paths":[],"name":"","symbols":[],"uses":[],"impact":[]}));
+        };
+        let file = self
+            .files
+            .get(name)
+            .ok_or("Файл вне индекса / File not in index")?;
+        let mut seen = BTreeSet::from([name]);
+        let mut pending = std::collections::VecDeque::from([(name, 0usize)]);
+        let mut impact = vec![];
+        while let Some((parent, depth)) = pending.pop_front() {
+            for &(path, symbol) in users.get(parent).into_iter().flatten() {
+                if seen.insert(path) {
+                    pending.push_back((path, depth + 1));
+                    impact.push(json!({"path":path,"via":parent,"symbol":symbol,"depth":depth+1}));
+                }
+            }
+        }
+        let uses: Vec<_> = self.uses.get(name).into_iter().flatten().collect();
+        Ok(json!({"name":name,"paths":paths,"symbols":file.symbols,"uses":uses,"impact":impact}))
+    }
+}
+
+pub fn inspect(e: &Engine, path: &str, name: Option<&str>, refresh: bool) -> Res<Value> {
+    let (_lease, _rx) = e.acquire("architecture")?;
+    if refresh {
+        context::refresh(e, path)?;
+    } else {
+        e.memory(path)?;
+    }
+    Map::build(e, path)?.view(name)
+}
+#[tauri::command]
+pub async fn architecture(
+    state: State<'_, Engine>,
+    path: String,
+    name: Option<String>,
+    refresh: bool,
+) -> Res<Value> {
+    inspect(&state, &path, name.as_deref(), refresh)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn impact_follows_consumers_once_even_in_cycles() {
+        let mut map = Map::default();
+        for (from, to) in [("a", "b"), ("b", "a"), ("c", "b"), ("d", "c"), ("d", "b")] {
+            map.files.insert(from.into(), Default::default());
+            map.uses
+                .entry(from.into())
+                .or_default()
+                .insert(to.into(), "ref".into());
+        }
+        let view = map.view(Some("a")).unwrap();
+        assert_eq!(view["impact"].as_array().unwrap().len(), 3);
+        assert_eq!(view["impact"][0]["path"], "b");
+        assert_eq!(view["impact"][2]["depth"], 2);
+        assert_eq!(view["impact"][2]["via"], "b");
+        assert!(map.view(Some("missing")).is_err());
     }
 }

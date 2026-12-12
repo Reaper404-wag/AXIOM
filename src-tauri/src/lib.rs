@@ -7,6 +7,7 @@ mod compact;
 mod context;
 mod continuation;
 mod editor;
+mod graph;
 mod memory;
 mod mission;
 mod providers;
@@ -580,6 +581,7 @@ pub fn run() {
             context::forget,
             author::inspect_scope,
             router::route_mission,
+            code_map::architecture,
             mission::forecast_mission,
             mission::launch,
             mission::steer,

@@ -136,6 +136,8 @@ export function Tools(p: Props) {
     [reviewer, review] = useState(""),
     [cache, memo] = usePref("cache", "yes");
   const [interval, cadence] = useState(0);
+  const [graph, setGraph] = useState(false);
+  const numbered = /^\s*\+*\s*\[\s*\d/m.test(steps);
   const [peer, pair] = useState(""),
     [compact, pack] = useState(false);
   const [baseline, setBaseline] = useState(false);
@@ -425,6 +427,8 @@ export function Tools(p: Props) {
                   goal={goal}
                   steps={steps}
                   editSteps={split}
+                  graph={graph}
+                  setGraph={setGraph}
                   models={models}
                   connect={() => go("accounts")}
                 />
@@ -514,6 +518,19 @@ export function Tools(p: Props) {
                     onChange={(e) => split(e.target.value)}
                   />
                 </label>
+                {numbered && (
+                  <button
+                    onClick={() => {
+                      setGraph(true);
+                      go("router");
+                    }}
+                  >
+                    {t(
+                      "Настроить зависимости в автоподборе",
+                      "Configure dependencies in team selection",
+                    )}
+                  </button>
+                )}
                 {authors.map((lane, i) => (
                   <Writer
                     key={i}
@@ -777,6 +794,7 @@ export function Tools(p: Props) {
                   <button
                     className="primary"
                     disabled={
+                      numbered ||
                       !consent ||
                       !!estimateError ||
                       !cap.trim() ||

@@ -37,6 +37,8 @@ pub struct Plan {
     pub indexed: usize,
     pub reused: usize,
     pub fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<graph::Graph>,
 }
 impl Plan {
     pub fn waves(&self) -> Vec<Vec<String>> {
@@ -50,7 +52,8 @@ impl Plan {
     }
     pub fn verify(&self, spec: &Spec, base: &str) -> Res<()> {
         if self.base != base
-            || self.fingerprint != binding(spec)
+            || spec.graph != self.graph.is_some()
+            || self.fingerprint != fingerprint(spec, &self.graph)
             || self.ordered().count() > 60
             || self.groups.is_empty()
             || self
@@ -61,7 +64,9 @@ impl Plan {
             return Err("План устарел. Повторите подбор / Recalculate the plan".into());
         }
         let wanted = steps(spec)?;
-        if self.ordered().map(|s| &s.task).ne(wanted.iter()) {
+        if let Some(g) = &self.graph {
+            g.validate(&wanted, spec.parallel, self.waves())?;
+        } else if self.ordered().map(|s| &s.task).ne(wanted.iter()) {
             return Err("План изменён / Task mismatch".into());
         }
         for group in &self.groups {
@@ -78,6 +83,12 @@ impl Plan {
             }
         }
         Ok(())
+    }
+}
+fn fingerprint(spec: &Spec, graph: &Option<graph::Graph>) -> String {
+    match graph {
+        Some(g) => editor::digest(json!([binding(spec), g]).to_string()),
+        None => binding(spec),
     }
 }
 fn binding(spec: &Spec) -> String {
@@ -323,7 +334,15 @@ pub(crate) fn choose(steps: &mut [Step], available: u64, economy: bool) -> Res<u
 pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) -> Res<Plan> {
     e.memory(&spec.project)?;
     let dir = Path::new(&spec.project);
-    let tasks = steps(spec)?;
+    let input = steps(spec)?;
+    let (tasks, edges) = if spec.graph {
+        if spec.steps.trim().is_empty() {
+            return Err("Добавьте шаги / Add steps".into());
+        }
+        graph::parse(&input)?
+    } else {
+        (input, vec![])
+    };
     if models.is_empty() || models.len() > 5 {
         return Err("Выберите модели / Select models".into());
     }
@@ -338,10 +357,34 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
     let evidence = memory::outcomes(e, &spec.project)?;
     let mut all = vec![];
     let mut touches = BTreeSet::new();
+    let mut ranked = Vec::new();
+    let mut scopes = Vec::new();
     for task in tasks {
-        let kind = intent(&task);
         let focus = map.rank(e, &spec.project, &task)?;
         let names = target(&focus);
+        if spec.graph {
+            scopes.push(
+                if explicit_paths_resolved(&task, &names) && names.len() <= 8 {
+                    names.clone()
+                } else {
+                    vec![]
+                },
+            );
+        }
+        ranked.push(Some((task, focus, names)));
+    }
+    let graph = if spec.graph {
+        Some(graph::Graph::plan(edges, &scopes, &map, spec.parallel)?)
+    } else {
+        None
+    };
+    let order: Vec<usize> = match &graph {
+        Some(g) => g.order.iter().flatten().map(|id| id - 1).collect(),
+        None => (0..ranked.len()).collect(),
+    };
+    for id in order {
+        let (task, focus, names) = ranked[id].take().ok_or("Duplicate task")?;
+        let kind = intent(&task);
         // Never send a partial list when the step names additional unknown paths.
         let complete = explicit_paths_resolved(&task, &names);
         let scope = author::load(dir, &names)
@@ -412,24 +455,31 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
     }
     let reserve = choose(&mut all, available, spec.quality == "economy")?;
     let mut groups: Vec<Vec<Step>> = vec![];
-    for mut step in all {
-        if spec.parallel {
-            if let Some(last) = groups.last_mut().filter(|g| g.len() == 1) {
-                let a = target(&last[0].focus);
-                let b = target(&step.focus);
-                if !a.is_empty()
-                    && !b.is_empty()
-                    && explicit_paths_resolved(&last[0].task, &a)
-                    && explicit_paths_resolved(&step.task, &b)
-                    && !a.iter().any(|x| b.iter().any(|y| map.linked(x, y)))
-                {
-                    last.push(step);
-                    continue;
-                }
-                step.serial = true;
-            }
+    if let Some(g) = &graph {
+        let mut it = all.into_iter();
+        for wave in &g.order {
+            groups.push(it.by_ref().take(wave.len()).collect());
         }
-        groups.push(vec![step]);
+    } else {
+        for mut step in all {
+            if spec.parallel {
+                if let Some(last) = groups.last_mut().filter(|g| g.len() == 1) {
+                    let a = target(&last[0].focus);
+                    let b = target(&step.focus);
+                    if !a.is_empty()
+                        && !b.is_empty()
+                        && explicit_paths_resolved(&last[0].task, &a)
+                        && explicit_paths_resolved(&step.task, &b)
+                        && !a.iter().any(|x| b.iter().any(|y| map.linked(x, y)))
+                    {
+                        last.push(step);
+                        continue;
+                    }
+                    step.serial = true;
+                }
+            }
+            groups.push(vec![step]);
+        }
     }
     if ws::clean(dir)? != base {
         return Err("Проект изменился / Project changed".into());
@@ -441,7 +491,8 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
         available,
         indexed: index["files"].as_u64().unwrap_or(0) as usize,
         reused: index["hits"].as_u64().unwrap_or(0) as usize,
-        fingerprint: binding(spec),
+        fingerprint: fingerprint(spec, &graph),
+        graph,
     })
 }
 
@@ -617,11 +668,43 @@ mod tests {
         assert_eq!(plan.groups[0][0].reason, "budget");
         assert_eq!(advisors::used(&e).unwrap(), 0);
     }
-    #[tokio::test]
-    async fn sequential_cached_steps_change_models() {
+    #[test]
+    fn graph_uses_real_references_and_rejects_changed_plan() {
         let d = tempfile::tempdir().unwrap();
         let (e, mut spec) = project(d.path());
-        spec.steps = "Fix price.js\nUpdate README.md".into();
+        let view = code_map::inspect(&e, &spec.project, Some("billing.ts"), true).unwrap();
+        assert_eq!(view["impact"][0]["path"], "cart.ts");
+        assert_eq!(view["impact"][0]["symbol"], "computeInvoice");
+        assert!(!view.to_string().contains(".env.json"));
+        spec.graph = true;
+        spec.steps = "Fix billing.ts\nUpdate cart.ts\nExplain in README.md\nClean cart.ts".into();
+        let mut plan = propose(&e, &spec, &["Codex".into()], "").unwrap();
+        plan.verify(&spec, &plan.base).unwrap();
+        let graph = plan.graph.as_mut().unwrap();
+        assert_eq!(graph.order, vec![vec![1, 3], vec![2], vec![4]]);
+        assert_eq!(json!(graph.edges)[0]["reason"], "symbol");
+        assert_eq!(json!(graph.edges)[1]["reason"], "file");
+        graph.edges.clear();
+        assert!(plan.verify(&spec, &plan.base).is_err());
+    }
+    #[tokio::test]
+    async fn sequential_cached_steps_change_models() {
+        cached_pair(false).await;
+    }
+    #[tokio::test]
+    async fn forward_dependency_checks_before_consumer_even_at_interval_zero() {
+        cached_pair(true).await;
+    }
+    async fn cached_pair(graph: bool) {
+        let d = tempfile::tempdir().unwrap();
+        let (e, mut spec) = project(d.path());
+        spec.graph = graph;
+        spec.steps = if graph {
+            "[2] Update README.md\nFix price.js"
+        } else {
+            "Fix price.js\nUpdate README.md"
+        }
+        .into();
         spec.parallel = false;
         spec.minutes = 1;
         spec.reserve = 20;
@@ -676,6 +759,20 @@ mod tests {
         assert_eq!(job.stage, "ready", "{}", job.error);
         assert_eq!(job.cost, 0);
         assert_eq!(job.cached, 44);
+        assert_eq!(
+            job.metadata["gates"].as_array().unwrap().len(),
+            if graph { 2 } else { 1 }
+        );
+        assert_eq!(
+            job.metadata["waves"],
+            json!([["Fix price.js"], ["Update README.md"]])
+        );
+        if graph {
+            assert_eq!(
+                job.metadata["spec"]["route"]["graph"]["order"],
+                json!([[2], [1]])
+            );
+        }
         assert!(job.diff.contains("Updated documentation") && job.diff.contains(" / 100"));
         assert_eq!(ws::clean(Path::new(&job.project)).unwrap(), job.base);
     }

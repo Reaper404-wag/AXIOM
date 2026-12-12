@@ -21,6 +21,7 @@ pub struct Spec {
     pub retry: u8,
     pub baseline: bool,
     pub parallel: bool,
+    pub graph: bool,
     pub skills: Vec<String>,
     pub excerpt: String,
     pub demo: bool,
@@ -1115,7 +1116,12 @@ async fn execute(
             return Err("Нет изменений для проверки / No patch".into());
         }
         let pending = b.cursor.saturating_sub(b.verified);
-        let due = b.spec.interval > 0 && pending >= b.spec.interval;
+        let due = (b.spec.interval > 0 && pending >= b.spec.interval)
+            || b.spec
+                .route
+                .as_ref()
+                .and_then(|p| p.graph.as_ref())
+                .is_some_and(|g| g.needs_check(b.cursor, b.verified));
         if pending > 0 && (at_end || due || pause_requested(e) || b.check_failed) {
             gate(e, j, b, keys, &mut stop).await?;
             if pause_requested(e) {
@@ -1134,7 +1140,7 @@ async fn execute(
         batch(e, j, b, tasks, &stop, keys, None).await?;
         if editor::digest(&j.diff) == before {
             b.idle += 1;
-            if b.idle >= 2 && b.spec.interval > 0 {
+            if b.idle >= 2 && (b.spec.interval > 0 || b.spec.graph) {
                 return Err("Два этапа без изменений / Two stages without progress".into());
             }
         } else {
@@ -1252,12 +1258,16 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         spec.alternates.clear();
         spec.authors.clear();
         spec.route = None;
+        spec.graph = false;
         spec.interval = 0;
         spec.planner.clear();
         spec.check = "git".into();
     }
     e.memory(&spec.project)?;
     if !spec.demo {
+        if spec.graph && spec.route.is_none() {
+            return Err("Подберите команду для графа / Graph requires a plan".into());
+        }
         validate_team(&spec, &keys)?;
         if !spec.steps.trim().is_empty() {
             waves(&spec.steps, spec.parallel)?;
@@ -1330,6 +1340,7 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
             || old.spec.demo != spec.demo
             || old.spec.retry != spec.retry
             || old.spec.baseline != spec.baseline
+            || old.spec.graph != spec.graph
             || old.spec.route != spec.route
             || old.spec.check != spec.check
             || old.spec.interval != spec.interval
@@ -1885,6 +1896,28 @@ mod tests {
             );
         }
         scope
+    }
+
+    #[tokio::test]
+    async fn failed_graph_gate_blocks_descendant_before_spending() {
+        let d = tempfile::tempdir().unwrap();
+        let e = Engine::open(d.path().join("db")).unwrap();
+        let mut s = repair_spec(&e, d.path(), false);
+        s.graph = true;
+        s.interval = 0;
+        s.retry = 0;
+        s.steps = "[2] Document price.js\nFix price.js".into();
+        s.authors.clear();
+        s.run_limit = Some(150000);
+        seed_price(&e, &s, None);
+        s.route = Some(router::propose(&e, &s, &["Claude".into()], "").unwrap());
+        let j = e.get(&begin(&e, s, offline()).await.unwrap()).unwrap();
+        assert_eq!(j.stage, "paused", "{}", j.error);
+        assert_eq!(j.metadata["agents"].as_array().unwrap().len(), 1);
+        assert_eq!(j.metadata["cursor"], 1);
+        assert_eq!(j.metadata["verified"], 0);
+        assert_eq!(j.metadata["gates"][0]["passed"], false);
+        assert_eq!(j.cost, 0);
     }
 
     #[tokio::test]

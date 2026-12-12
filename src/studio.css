@@ -772,3 +772,107 @@ aside .scroll {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.architecture summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.architecture select,
+.graphEdit select,
+.architecture input {
+  width: 100%;
+  min-width: 0;
+  margin: 6px 0;
+}
+.architecture select {
+  padding: 4px;
+  background: #101115;
+  font: 12px var(--mono);
+}
+.architecture option {
+  padding: 4px 8px;
+}
+.architecture .mapTitle {
+  justify-content: space-between;
+}
+.architecture h4 {
+  margin: 10px 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.architecture code,
+.nodeInfo,
+.taskGraph {
+  overflow-wrap: anywhere;
+}
+.mapList,
+.graphRows,
+.nodeInfo {
+  max-height: 230px;
+  overflow: auto;
+}
+.mapList code {
+  display: block;
+  margin: 4px;
+}
+.mapList button,
+.nodeInfo button {
+  width: 100%;
+  justify-content: space-between;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 6px;
+  font-size: 12px;
+}
+.mapList button small {
+  text-align: right;
+}
+.graphEdit .roster {
+  margin: 6px 0;
+  max-height: 142px;
+  overflow: auto;
+}
+.taskGraph > small {
+  display: block;
+  margin-top: 8px;
+  color: var(--lav);
+}
+.graphRows {
+  margin: 10px 0;
+}
+.graphRows > .row {
+  gap: 6px;
+  margin: 4px 0;
+}
+.graphRows button {
+  min-width: 0;
+  flex: 1;
+  padding: 7px 8px;
+  gap: 6px;
+  background: #1f2027;
+  border: 1px solid #32333d;
+}
+.graphRows button span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.graphRows .chain b {
+  color: var(--lav);
+}
+.graphRows .chosen {
+  border-color: #a78bdc;
+  background: #32293f;
+}
+.graphRows svg {
+  color: #b4cfbf;
+  width: 13px;
+}
+.nodeInfo {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  font-size: 13px;
+}
+.nodeInfo code {
+  color: var(--lav);
+  white-space: nowrap;
+}
