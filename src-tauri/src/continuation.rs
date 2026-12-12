@@ -6,6 +6,7 @@ pub struct Totals {
     pub spent: u64,
     pub held: u64,
     pub launches: u64,
+    pub replays: u64,
 }
 
 pub fn totals(e: &Engine, id: &str) -> Res<Totals> {
@@ -24,7 +25,8 @@ pub fn totals(e: &Engine, id: &str) -> Res<Totals> {
       SELECT j.id FROM jobs j JOIN family f ON json_extract(j.data,'$.source')=f.id
       WHERE json_extract(j.data,'$.mode')='mission'
     )
-    SELECT coalesce(sum(json_extract(data,'$.cost')),0),coalesce(sum(json_extract(data,'$.held')),0),count(*)
+    SELECT coalesce(sum(json_extract(data,'$.cost')),0),coalesce(sum(json_extract(data,'$.held')),0),count(*),
+        coalesce(sum(json_extract(data,'$.metadata.local_replays')),0)
     FROM jobs JOIN family USING(id)"#;
     let r = db
         .query_row(sql, [id], |row| {
@@ -32,6 +34,7 @@ pub fn totals(e: &Engine, id: &str) -> Res<Totals> {
                 spent: row.get(0)?,
                 held: row.get(1)?,
                 launches: row.get(2)?,
+                replays: row.get(3)?,
             })
         })
         .map_err(err)?;
@@ -78,6 +81,7 @@ mod tests {
                     mode: mode.into(),
                     source: source.into(),
                     cost,
+                    metadata:json!({"local_replays":if id=="a" || id=="b" || id=="other"{1}else{0}}),
                     ..Default::default()
                 },
                 true,
@@ -87,6 +91,7 @@ mod tests {
         drop(e);
         let e = Engine::open(db).unwrap();
         let t = totals(&e, "c").unwrap();
+        assert_eq!(t.replays, 2);
         assert_eq!((t.launches, t.spent, t.held), (4, 14, 0));
         assert_eq!(ceiling(200, 124, Some(20), &t).unwrap(), 130);
         assert_eq!(ceiling(125, 124, Some(20), &t).unwrap(), 125);

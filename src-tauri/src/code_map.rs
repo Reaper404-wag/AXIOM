@@ -173,6 +173,15 @@ impl Map {
             .or_else(|| self.uses.get(b).and_then(|v| v.get(a)))
             .map(String::as_str)
     }
+    pub fn test_files(&self, names: &[String]) -> Vec<String> {
+        self.uses
+            .iter()
+            .filter(|(path, refs)| {
+                kind(path) == "tests" && names.iter().any(|n| refs.contains_key(n))
+            })
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
     pub fn linked(&self, a: &str, b: &str) -> bool {
         a == b
             || self.edges.get(a).is_some_and(|m| m.contains_key(b))

@@ -876,3 +876,37 @@ aside .scroll {
   color: var(--lav);
   white-space: nowrap;
 }
+
+.rules summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.rules .record {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.rules .record code,
+.rules .record small {
+  display: block;
+  margin: 6px 0;
+}
+.rules .record code {
+  color: var(--lav);
+}
+.rules .record code svg {
+  margin-right: 7px;
+  vertical-align: middle;
+}
+.rules .historyRows,
+.rules pre {
+  max-height: 254px;
+  overflow: auto;
+}
+.rules pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rules button {
+  font-size: 12px;
+}

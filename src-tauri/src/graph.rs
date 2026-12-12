@@ -131,6 +131,28 @@ fn schedule(n: usize, edges: Vec<Edge>, parallel: bool) -> Res<Graph> {
 }
 
 impl Graph {
+    pub fn separate(&mut self, wave: usize, reason: &str, via: &str) -> Res<()> {
+        let ids = self
+            .order
+            .get_mut(wave)
+            .filter(|x| x.len() == 2)
+            .ok_or("Missing pair")?;
+        let to = ids.pop().unwrap();
+        self.edges.push(Edge {
+            from: ids[0],
+            to,
+            reason: reason.into(),
+            via: via.into(),
+        });
+        self.order.insert(wave + 1, vec![to]);
+        self.critical = schedule(
+            self.order.iter().map(Vec::len).sum(),
+            self.edges.clone(),
+            false,
+        )?
+        .critical;
+        Ok(())
+    }
     pub fn plan(
         mut edges: Vec<Edge>,
         scopes: &[Vec<String>],

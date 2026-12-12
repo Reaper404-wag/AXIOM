@@ -1,3 +1,4 @@
+import { RuleList, Decisions, Breakdown, type Rule } from "./Decisions";
 import {
   Architecture,
   Dependencies,
@@ -55,6 +56,7 @@ export type Route = {
   reused: number;
   fingerprint: string;
   graph?: Graph;
+  rules?: Rule[];
 };
 const money = (n: number) => "$" + (n / 1e6).toFixed(4);
 
@@ -201,6 +203,7 @@ export function RouteView({
         {t("В индексе", "Indexed")} {plan.indexed} ·{" "}
         {t("Без изменений", "Unchanged")} {plan.reused}
       </small>
+      <RuleList rules={plan.rules} t={t} />
       {path && plan.graph && <TaskGraph t={t} plan={plan} />}
       {plan.groups.map((group, i) => (
         <div className="group" key={i}>
@@ -241,6 +244,7 @@ export function Routing({
     "Codex",
     ...models.filter((m) => keys[m]?.trim()),
   ]);
+  const [automatic, adaptGraph] = useState(false);
   const [interval, cadence] = useState(0);
   const [peer, pair] = useState(""),
     [compact, pack] = useState(false);
@@ -259,6 +263,7 @@ export function Routing({
   const [proposal, show] = useState<{ stamp: string; plan: Route }>();
   const [adaptive, adapt] = useState(false);
   const candidates = enabled.filter((m) => m !== "Codex" && keys[m]?.trim());
+  const replan = graph && parallel && automatic;
   const spec = {
     project: path,
     task: goal,
@@ -272,7 +277,8 @@ export function Routing({
     cache,
     retry: +retry,
     baseline: check !== "git" && baseline,
-    interval,
+    interval: replan ? 1 : interval,
+    replan,
     authors: [],
     reviewer,
     peer,
@@ -336,6 +342,7 @@ export function Routing({
         request: {
           id,
           mode: "plan",
+          breakdown: true,
           task: goal,
           project: path,
           reserve: p.reserve,
@@ -355,6 +362,29 @@ export function Routing({
   }
   return (
     <>
+      {path && (
+        <Decisions
+          key={path + "-rules"}
+          path={path}
+          t={t}
+          invalidate={() => {
+            show(undefined);
+            agree(false);
+          }}
+        />
+      )}
+      {path && !steps.trim() && (
+        <Breakdown
+          key={path + "-breakdown"}
+          t={t}
+          path={path}
+          goal={goal}
+          accept={(draft) => {
+            editSteps(draft);
+            setGraph(true);
+          }}
+        />
+      )}
       {path && (
         <Architecture
           key={path}
@@ -422,8 +452,8 @@ export function Routing({
             </summary>
             <p>
               {t(
-                "Codex прочитает проект и предложит шаги. Расходуется лимит подписки. Для возврата к выбору моделей нажмите «Подобрать команду» под готовым планом.",
-                "Codex will inspect the project read-only using your subscription. Click Choose team below its response to import the steps.",
+                "Codex прочитает проект и активные правила. Он предложит до 60 шагов с зависимостями и критериями приёмки. Расходуется лимит подписки. Для возврата к выбору моделей нажмите «Подобрать команду» под готовым планом.",
+                "Codex will read the project and active rules using your subscription, proposing up to 60 tasks with dependencies and acceptance checks. Click Choose team below its response to import the steps.",
               )}
             </p>
             <button disabled={busy} onClick={askPlanner}>
@@ -562,13 +592,15 @@ export function Routing({
           {t("Подключить ревьюера", "Connect reviewer")}
         </button>
       )}
-      <Cadence
-        graph={graph}
-        t={t}
-        value={interval}
-        set={cadence}
-        check={check}
-      />
+      {!replan && (
+        <Cadence
+          graph={graph}
+          t={t}
+          value={interval}
+          set={cadence}
+          check={check}
+        />
+      )}
       <RecoverySettings
         t={t}
         baseline={baseline}
@@ -593,6 +625,35 @@ export function Routing({
               "Pair adjacent independent steps. By default all steps run in order.",
             )}
       </label>
+      {graph && parallel && (
+        <section className="cadence">
+          <label className="consent">
+            <input
+              type="checkbox"
+              checked={automatic}
+              onChange={(e) => adaptGraph(e.target.checked)}
+            />
+            {t(
+              "Разрешаю автономное перепланирование",
+              "Allow automatic replanning",
+            )}
+          </label>
+          <small>
+            {t(
+              "Проверка после каждого этапа. Если два исполнителя изменят один файл, AXIOM проверит первый патч и повторит второй шаг на обновлённой копии. До двух дополнительных запусков на миссию с учётом продолжений. Они расходуют лимиты. После успешного автоисправления следующая пара выполнится по очереди.",
+              "Verify every stage. On overlapping edits AXIOM checks the first patch and repeats the second step on the updated copy. Up to two extra runs across restarts consume quota. After a successful repair the next pair runs sequentially.",
+            )}
+          </small>
+          {replan && check === "git" && (
+            <p className="warning">
+              {t(
+                "Git проверит только формат патча. Для проверки логики выберите тесты.",
+                "Git checks formatting only. Choose a test suite for behavior.",
+              )}
+            </p>
+          )}
+        </section>
+      )}
       {!path && (
         <p>{t("Сначала откройте Git-проект.", "Open a Git project first.")}</p>
       )}
@@ -619,8 +680,8 @@ export function Routing({
               onChange={(e) => agree(e.target.checked)}
             />
             {t(
-              "Подтверждаю план. Модели получат общую задачу, фрагмент и назначенные файлы с предыдущими правками. Codex имеет доступ ко всей копии. Проверки могут выполнить изменённый код с моими правами.",
-              "Approve plan. Models receive the shared goal, excerpt and assigned files including earlier edits. Codex can inspect the whole copy. Checks may execute generated code with my permissions.",
+              "Подтверждаю план. Модели получат активные правила, общую задачу, фрагмент и назначенные файлы с предыдущими правками. Codex имеет доступ ко всей копии. Проверки могут выполнить изменённый код с моими правами.",
+              "Approve plan. Models receive active rules, the shared goal, excerpt and assigned files including earlier edits. Codex can inspect the whole copy. Checks may execute generated code with my permissions.",
             )}{" "}
             <ReviewConsent reviewer={reviewer} peer={peer} t={t} />
             {!!spec.alternates.length && (

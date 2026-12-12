@@ -154,9 +154,9 @@ pub fn run() -> Res<()> {
             return Ok(());
         }
         "mission" | "demo" | "index" | "search" | "route" | "graph" | "architecture"
-        | "experience" => {}
+        | "decompose" | "experience" => {}
         _ => {
-            println!("AXIOM · {}\ndoctor | list | show ID | tui | demo | index DIR | search DIR WORDS | experience DIR [QUERY] | route DIR TASK | graph DIR GOAL STEP... | architecture DIR [FILE] | mission DIR TASK --run\nmission uses your Codex subscription in a trusted, clean Git repository. The CLI never applies a patch automatically.",env!("CARGO_PKG_VERSION"));
+            println!("AXIOM · {}\ndoctor | list | show ID | tui | demo | index DIR | search DIR WORDS | experience DIR [QUERY] | route DIR TASK | graph DIR GOAL STEP... | architecture DIR [FILE] | decompose DIR LINE... | mission DIR TASK --run\nmission uses your Codex subscription in a trusted, clean Git repository. The CLI never applies a patch automatically.",env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
     }
@@ -171,6 +171,10 @@ pub fn run() -> Res<()> {
         project = e.register(&std::path::absolute(dir).map_err(err)?)?;
     }
     match command {
+        "decompose" => println!(
+            "{}",
+            json!({"steps":breakdown::build(&e,&project,&args[2..].join("\n"),true)?})
+        ),
         "architecture" => println!(
             "{}",
             code_map::inspect(&e, &project, args.get(2).map(String::as_str), true)?

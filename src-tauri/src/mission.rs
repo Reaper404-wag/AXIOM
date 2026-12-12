@@ -5,6 +5,8 @@ mod adaptive;
 mod peer;
 #[path = "repair.rs"]
 mod repair;
+#[path = "replan.rs"]
+mod replan;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -22,6 +24,7 @@ pub struct Spec {
     pub baseline: bool,
     pub parallel: bool,
     pub graph: bool,
+    pub replan: bool,
     pub skills: Vec<String>,
     pub excerpt: String,
     pub demo: bool,
@@ -42,11 +45,24 @@ pub struct Spec {
     pub replay_note: String,
     pub rerun_workers: bool,
 }
+impl Spec {
+    fn goal(&self) -> String {
+        match &self.route {
+            Some(plan) => decisions::goal(&self.task, &plan.rules),
+            None => self.task.clone(),
+        }
+    }
+}
 #[derive(Default, Serialize, Deserialize, Clone)]
 #[serde(default)]
 struct Board {
     spec: Spec,
     waves: Vec<Vec<String>>,
+    splits: Vec<replan::Split>,
+    replays: u8,
+    local_replays: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adjusted: Option<router::Plan>,
     cursor: usize,
     agents: Vec<String>,
     events: Vec<String>,
@@ -297,7 +313,7 @@ fn prepare_worker(
     w.work = work.to_string_lossy().to_string();
     let routed = if target.is_some() {
         None
-    } else if let Some(plan) = &spec.route {
+    } else if let Some(plan) = board.route() {
         Some(
             plan.groups
                 .get(wave)
@@ -327,7 +343,7 @@ fn prepare_worker(
     let task = if spec.demo {
         Work::Demo
     } else if author.model == "Codex" {
-        let prompt=format!("Project rules:\n{}\nRelevant context:\n{}\nOverall goal (for context only): {}\nYour scope is ONLY this step:\n{}\nEarlier steps may already be staged. Do not revert them. No commits. Test the change and report evidence.",e.memory(&w.project)?,parent.context,parent.task,w.task);
+        let prompt=format!("Project rules:\n{}\nRelevant context:\n{}\nOverall goal (for context only): {}\nYour scope is ONLY this step:\n{}\nEarlier steps may already be staged. Do not revert them. No commits. Test the change and report evidence.",e.memory(&w.project)?,parent.context,spec.goal(),w.task);
         let query = format!("{} {}", w.task, parent.task);
         let history = memory::hints(e, &w.project, &query)?;
         let prompt = format!("{prompt}\n{history}");
@@ -381,7 +397,7 @@ fn prepare_worker(
             body,
             original,
             visible,
-        } = compact::packet(&scope, &parent.task, &w.task, &spec.excerpt, spec.compact);
+        } = compact::packet(&scope, &spec.goal(), &w.task, &spec.excerpt, spec.compact);
         let key = keys.get(&author.model).ok_or("Missing model key")?;
         let ticket =
             advisors::Ticket::prepare(e, &w.project, &author.model, key, &body, spec.cache)?;
@@ -695,23 +711,30 @@ async fn batch(
     if *rx.borrow() {
         return Err("Stopped".into());
     }
-    let mut files = BTreeSet::new();
+    let mut files: BTreeSet<String> = BTreeSet::new();
     let mut fail = None;
+    let mut conflict = None;
     for r in &results {
+        decisions::check(e, &j.project, &r.diff)?;
         if !r.error.is_empty() {
             fail = Some(r.error.clone());
         }
-        let targets: BTreeSet<_> = touched(&r.diff)
-            .into_iter()
-            .map(|n| n.to_lowercase())
-            .collect();
-        if !files.is_disjoint(&targets) {
-            fail = Some("Конфликт файлов / Overlapping edits".into())
+        let paths = if results.len() > 1 {
+            ws::patch_paths(Path::new(&j.project), &r.diff)?
+        } else {
+            vec![]
+        };
+        let targets: BTreeSet<_> = paths.into_iter().map(|n| n.to_lowercase()).collect();
+        if let Some(name) = files.intersection(&targets).next() {
+            conflict = Some(name.clone());
         }
         files.extend(targets);
     }
     if let Some(reason) = fail {
         return Err(reason);
+    }
+    if let Some(path) = conflict {
+        b.reconcile(j, &mut results, &path)?;
     }
     b.persist(e, j, "integrating")?;
     let dir = Path::new(&j.work);
@@ -971,7 +994,11 @@ async fn gate(
         });
         b.check_failed = !passed;
         if let Some(last) = b.decisions.last_mut().filter(|d| d.status == "rechecking") {
-            last.status = if passed { "passed" } else { "failed" }.into()
+            last.status = if passed { "passed" } else { "failed" }.into();
+            let path = last.path.clone();
+            if passed {
+                b.after_repair(&path)?;
+            }
         }
         if passed {
             b.owners.clear();
@@ -1116,10 +1143,9 @@ async fn execute(
             return Err("Нет изменений для проверки / No patch".into());
         }
         let pending = b.cursor.saturating_sub(b.verified);
-        let due = (b.spec.interval > 0 && pending >= b.spec.interval)
-            || b.spec
-                .route
-                .as_ref()
+        let due = b.spec.replan
+            || (b.spec.interval > 0 && pending >= b.spec.interval)
+            || b.route()
                 .and_then(|p| p.graph.as_ref())
                 .is_some_and(|g| g.needs_check(b.cursor, b.verified));
         if pending > 0 && (at_end || due || pause_requested(e) || b.check_failed) {
@@ -1156,7 +1182,7 @@ async fn execute(
     Ok(())
 }
 
-fn validate_team(spec: &Spec, keys: &Keys) -> Res<()> {
+fn validate_team(spec: &Spec, keys: &Keys, rules: &[decisions::Rule]) -> Res<()> {
     if spec.authors.len() > 2 || (!spec.parallel && spec.authors.len() > 1) {
         return Err("Invalid team".into());
     }
@@ -1206,6 +1232,7 @@ fn validate_team(spec: &Spec, keys: &Keys) -> Res<()> {
             let scope = author::load(dir, &author.files)?;
             author::check_tracking(dir, &scope)?;
             for name in &author.files {
+                decisions::allow(rules, name)?;
                 if !files.insert(name.to_lowercase()) {
                     return Err(format!(
                         "Исполнителям нужны разные файлы / Overlapping scopes · {name}"
@@ -1259,16 +1286,23 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         spec.authors.clear();
         spec.route = None;
         spec.graph = false;
+        spec.replan = false;
         spec.interval = 0;
         spec.planner.clear();
         spec.check = "git".into();
     }
     e.memory(&spec.project)?;
     if !spec.demo {
+        if spec.replan && (!spec.graph || !spec.parallel) {
+            return Err(
+                "Перепланирование требует граф и параллельные шаги / Parallel graph required"
+                    .into(),
+            );
+        }
         if spec.graph && spec.route.is_none() {
             return Err("Подберите команду для графа / Graph requires a plan".into());
         }
-        validate_team(&spec, &keys)?;
+        validate_team(&spec, &keys, &decisions::rules(e, &spec.project)?)?;
         if !spec.steps.trim().is_empty() {
             waves(&spec.steps, spec.parallel)?;
         }
@@ -1278,6 +1312,9 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
     let base = ws::clean(dir)?;
     if let Some(route) = &spec.route {
         route.verify(&spec, &base)?;
+        if route.rules != decisions::rules(e, &spec.project)? {
+            return Err("Архитектурные решения изменились / Recalculate the plan".into());
+        }
         if spec.origin.is_empty()
             && spec.alternates.is_empty()
             && route.reserve
@@ -1340,6 +1377,7 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
             || old.spec.demo != spec.demo
             || old.spec.retry != spec.retry
             || old.spec.baseline != spec.baseline
+            || old.spec.replan != spec.replan
             || old.spec.graph != spec.graph
             || old.spec.route != spec.route
             || old.spec.check != spec.check
@@ -1356,6 +1394,8 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         }
         b.cursor = old.cursor;
         b.waves = old.waves;
+        b.replays = totals.replays.min(2) as u8;
+        b.rebuild_schedule(old.splits)?;
         if spec.restore_verified && !spec.replay_note.trim().is_empty() {
             // The interval may span several stages. Send the clarification only to
             // the workers at the stage where we stopped, never to earlier ones.
@@ -1415,6 +1455,7 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
             if spec.quality == "economy" { 3 } else { 8 },
         )?;
     }
+    decisions::check(e, &j.project, &j.diff)?;
     b.tree_bytes = ws::tree_bytes(dir, &j.base)?;
     b.free_bytes = ws::free_space(&e.home.join("work"))?;
     ws::check_space(b.free_bytes, b.tree_bytes, j.diff.len(), 1)?;
@@ -1921,6 +1962,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn repaired_graph_isolates_next_pair_and_finishes() {
+        let d = tempfile::tempdir().unwrap();
+        let e = Engine::open(d.path().join("db")).unwrap();
+        let mut s = repair_spec(&e, d.path(), false);
+        let dir = Path::new(&s.project);
+        fs::write(dir.join("notes.md"), "Examples\n").unwrap();
+        ws::git(dir, &["add", "notes.md"]).unwrap();
+        ws::git(
+            dir,
+            &[
+                "-c",
+                "user.name=AXIOM",
+                "-c",
+                "user.email=local@axiom.invalid",
+                "commit",
+                "--no-gpg-sign",
+                "-m",
+                "fixture",
+            ],
+        )
+        .unwrap();
+        s.authors.clear();
+        s.parallel = true;
+        s.graph = true;
+        s.replan = true;
+        s.interval = 0;
+        s.steps = "Fix price.js\n[1] Document price.js\n[1] Document notes.md".into();
+        s.run_limit = Some(300000);
+        let mut scope = seed_price(&e, &s, Some("total * (1 - discountPercent / 100);"));
+        cache_step(
+            &e,
+            &s,
+            &mut scope,
+            "Document price.js",
+            "return total",
+            "// fixed\n  return total",
+        );
+        let files = author::load(Path::new(&s.project), &["notes.md".into()]).unwrap();
+        cached_reply(&e,&s.project,"Claude",&author::prompt(&files,&s.task,"Document notes.md",""),
+            json!({"summary":"ok","edits":[{"path":"notes.md","find":"Examples","replace":"# price checks\nExamples"}]}).to_string());
+        s.route = Some(router::propose(&e, &s, &["Claude".into()], "").unwrap());
+        assert_eq!(s.route.as_ref().unwrap().groups.len(), 2);
+        let j = e.get(&begin(&e, s, offline()).await.unwrap()).unwrap();
+        assert_eq!(j.stage, "ready", "{} {}", j.error, j.metadata["decisions"]);
+        assert_eq!(
+            j.metadata["spec"]["route"]["graph"]["order"],
+            json!([[1], [2, 3]])
+        );
+        assert_eq!(
+            j.metadata["adjusted"]["graph"]["order"],
+            json!([[1], [2], [3]])
+        );
+        assert_eq!(j.metadata["verified"], 3);
+        assert_eq!(j.metadata["gates"].as_array().unwrap().len(), 4);
+        assert_eq!(j.metadata["splits"][0]["reason"], "repair");
+        assert_eq!(j.cost, 0);
+        assert!(j.diff.contains("// fixed") && j.diff.contains("# price checks"));
+    }
+
+    #[tokio::test]
     async fn routed_repair_rechecks_then_continues_remaining_plan() {
         let d = tempfile::tempdir().unwrap();
         let e = Engine::open(d.path().join("db")).unwrap();
@@ -2168,7 +2269,7 @@ mod tests {
         assert!(b.reprice(&e, &j, &keys).unwrap_err().contains("Budget"));
         assert!(b.switches.is_empty());
         s.alternates.push("Codex".into());
-        assert!(validate_team(&s, &keys).is_err());
+        assert!(validate_team(&s, &keys, &[]).is_err());
     }
 
     #[tokio::test]
@@ -2350,7 +2451,7 @@ mod tests {
         assert!(peer::sections(&b, diff, "Gemini").is_empty());
         assert_eq!(peer::sections(&b, diff, "Claude"), diff);
         b.spec.peer = "Claude".into();
-        assert!(validate_team(&b.spec, &Keys::new()).is_err());
+        assert!(validate_team(&b.spec, &Keys::new(), &[]).is_err());
     }
 
     fn fixture(gemini: bool) -> (String, std::thread::JoinHandle<()>) {
@@ -2535,7 +2636,7 @@ mod tests {
             ("Gemini".into(), "fake".into()),
         ]);
         spec.authors[1].files = vec!["price.js".into()];
-        assert!(validate_team(&spec, &keys)
+        assert!(validate_team(&spec, &keys, &[])
             .unwrap_err()
             .contains("Overlapping"));
         spec.authors[1].files = vec!["example.md".into()];

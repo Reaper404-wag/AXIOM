@@ -39,6 +39,8 @@ pub struct Plan {
     pub fingerprint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<graph::Graph>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<decisions::Rule>,
 }
 impl Plan {
     pub fn waves(&self) -> Vec<Vec<String>> {
@@ -87,6 +89,7 @@ impl Plan {
 }
 fn fingerprint(spec: &Spec, graph: &Option<graph::Graph>) -> String {
     match graph {
+        Some(g) if spec.replan => editor::digest(json!([binding(spec), g, "replan"]).to_string()),
         Some(g) => editor::digest(json!([binding(spec), g]).to_string()),
         None => binding(spec),
     }
@@ -194,7 +197,7 @@ fn preference(policy: &str, kind: &str, model: &str) -> i32 {
     50 - 10 * order.iter().position(|&m| m == model).unwrap_or(5) as i32
 }
 
-fn target(hits: &[Match]) -> Vec<String> {
+pub(crate) fn target(hits: &[Match]) -> Vec<String> {
     let Some(top) = hits.first() else {
         return vec![];
     };
@@ -212,7 +215,7 @@ fn target(hits: &[Match]) -> Vec<String> {
         _ => vec![],
     }
 }
-fn explicit_paths_resolved(task: &str, names: &[String]) -> bool {
+pub(crate) fn explicit_paths_resolved(task: &str, names: &[String]) -> bool {
     let query = task.replace('\\', "/").to_lowercase();
     let references = query
         .split(|c: char| !(c.is_alphanumeric() || "_-/.".contains(c)))
@@ -334,6 +337,8 @@ pub(crate) fn choose(steps: &mut [Step], available: u64, economy: bool) -> Res<u
 pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) -> Res<Plan> {
     e.memory(&spec.project)?;
     let dir = Path::new(&spec.project);
+    let rules = decisions::rules(e, &spec.project)?;
+    let goal = decisions::goal(&spec.task, &rules);
     let input = steps(spec)?;
     let (tasks, edges) = if spec.graph {
         if spec.steps.trim().is_empty() {
@@ -362,6 +367,9 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
     for task in tasks {
         let focus = map.rank(e, &spec.project, &task)?;
         let names = target(&focus);
+        for name in &names {
+            decisions::allow(&rules, name)?;
+        }
         if spec.graph {
             scopes.push(
                 if explicit_paths_resolved(&task, &names) && names.len() <= 8 {
@@ -393,7 +401,7 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
             .filter(|s| author::check_tracking(dir, s).is_ok());
         let prompt = scope
             .as_ref()
-            .map(|s| compact::packet(s, &spec.task, &task, &spec.excerpt, spec.compact).body);
+            .map(|s| compact::packet(s, &goal, &task, &spec.excerpt, spec.compact).body);
         let mut options = vec![];
         for model in models {
             let (price, cached) = if model == "Codex" {
@@ -491,6 +499,7 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
         available,
         indexed: index["files"].as_u64().unwrap_or(0) as usize,
         reused: index["hits"].as_u64().unwrap_or(0) as usize,
+        rules,
         fingerprint: fingerprint(spec, &graph),
         graph,
     })

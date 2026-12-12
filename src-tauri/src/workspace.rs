@@ -1,4 +1,4 @@
-use crate::Res;
+use crate::{err, Res};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::{
@@ -435,4 +435,38 @@ mod space_tests {
         assert!(check_space(0, u64::MAX, 0, 0).is_ok());
         assert!(check_space(100, u64::MAX, 100, 2).is_err());
     }
+}
+
+// Let Git parse quoted paths, deletions and mode-only changes. AXIOM generates
+// patches with --no-renames. Never trust a model-supplied list of changed files.
+pub fn patch_paths(dir: &Path, patch: &str) -> Res<Vec<String>> {
+    if patch.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut child = command(dir)
+        .args(["apply", "--numstat", "-z", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(err)?;
+    let mut pipe = child.stdin.take().ok_or("Missing Git stdin")?;
+    let out = std::thread::scope(|s| -> Res<String> {
+        let send = s.spawn(move || pipe.write_all(patch.as_bytes()));
+        let result = decode(child.wait_with_output().map_err(err)?)?;
+        send.join().map_err(|_| "Git input failed")?.map_err(err)?;
+        Ok(result)
+    })?;
+    if out.is_empty() {
+        return Err("Missing patch paths".into());
+    }
+    out.split_terminator('\0')
+        .map(|row| {
+            row.splitn(3, '\t')
+                .nth(2)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .ok_or("Invalid patch path".into())
+        })
+        .collect()
 }

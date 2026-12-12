@@ -15,7 +15,7 @@ type FileMap = {
 type Edge = {
   from: number;
   to: number;
-  reason: "manual" | "file" | "symbol" | "unknown";
+  reason: "manual" | "file" | "symbol" | "unknown" | "collision" | "repair";
   via: string;
 };
 export type Graph = { order: number[][]; edges: Edge[]; critical: number[] };
@@ -274,6 +274,8 @@ export function TaskGraph({
       : t("В очереди", "Queued");
   };
   const reasons = {
+    collision: t("Пересечение правок", "Overlapping edits"),
+    repair: t("После исправления", "After repair"),
     manual: t("Вручную", "Manual"),
     symbol: t("Общее имя", "Reference"),
     file: t("Общий файл", "Same file"),

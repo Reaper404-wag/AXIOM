@@ -1,4 +1,5 @@
 """Offline Codex JSON-RPC stand-in for the Rust protocol tests."""
+from pathlib import Path
 import json
 import sys
 
@@ -26,11 +27,25 @@ for line in sys.stdin:
     elif name == "account/rateLimits/read":
         emit(id=key, result={"rateLimits": {"primary": {"usedPercent": 95 if scenario == "low" else 10}}})
     elif name == "thread/start":
-        assert call["params"]["sandbox"] == "read-only"
-        policy = "dangerFullAccess" if scenario == "unsafe" else "readOnly"
+        if scenario == "overlap":
+            assert call["params"]["sandbox"] == "workspace-write"
+            policy = "workspaceWrite"
+            shared = Path(call["params"]["cwd"]) / "shared.txt"
+        else:
+            assert call["params"]["sandbox"] == "read-only"
+            policy = "dangerFullAccess" if scenario == "unsafe" else "readOnly"
         emit(id=key, result={"thread": {"id": "T"}, "sandbox": {"type": policy}})
     elif name == "turn/start":
         assert call["params"]["threadId"] == "T"
+        if scenario == "overlap":
+            prompt = call["params"]["input"][0]["text"]
+            if "Overlap fixture B notes.md" in prompt:
+                if shared.exists() and shared.read_text() == "first\n":
+                    shared.write_text("first\nsecond on verified first\n")
+                else:
+                    shared.write_text("discard me\n")
+            else:
+                shared.write_text("first\n")
         emit(id=key, result={"turn": {"id": "R"}})
         if scenario == "stop":
             event("account/rateLimits/updated", rateLimits={"primary": {"usedPercent": 99}})

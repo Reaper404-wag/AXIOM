@@ -136,8 +136,8 @@ export function Tools(p: Props) {
     [reviewer, review] = useState(""),
     [cache, memo] = usePref("cache", "yes");
   const [interval, cadence] = useState(0);
-  const [graph, setGraph] = useState(false);
   const numbered = /^\s*\+*\s*\[\s*\d/m.test(steps);
+  const [graph, setGraph] = useState(numbered);
   const [peer, pair] = useState(""),
     [compact, pack] = useState(false);
   const [baseline, setBaseline] = useState(false);

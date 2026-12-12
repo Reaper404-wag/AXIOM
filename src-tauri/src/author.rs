@@ -33,7 +33,7 @@ struct Edit {
 }
 pub type Scope = BTreeMap<String, Option<String>>;
 
-fn validate(name: &str) -> Res<()> {
+pub(crate) fn validate(name: &str) -> Res<()> {
     if name.is_empty()
         || name.len() > 240
         || ws::sensitive(name)

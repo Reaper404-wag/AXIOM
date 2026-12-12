@@ -160,7 +160,7 @@ pub(super) fn diagnose(b: &Board, j: &Job, symptom: &str) -> Result<Target, &'st
         {
             continue;
         }
-        let mut assigned = if let Some(route) = &b.spec.route {
+        let mut assigned = if let Some(route) = b.route() {
             let Some(step) = route.groups.get(owner.wave).and_then(|g| g.get(owner.slot)) else {
                 continue;
             };
@@ -233,9 +233,8 @@ pub(super) fn future_reserve(b: &Board) -> u64 {
     if !b.projected.is_empty() {
         return b.projected.iter().skip(b.cursor).sum();
     }
-    b.spec
-        .route
-        .iter()
+    b.route()
+        .into_iter()
         .flat_map(|plan| plan.groups.iter().skip(b.cursor))
         .flatten()
         .filter_map(|s| s.options.iter().find(|c| c.model == s.author.model))

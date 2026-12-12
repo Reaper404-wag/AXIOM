@@ -129,7 +129,12 @@ pub async fn codex(
     let cmd = {
         // Unit tests never use the installed client or consume account quota.
         let mut cmd = std::process::Command::new("python");
-        cmd.args(["-I", "-u", "tests/fake.py", "normal"]);
+        let scenario = if job.mode == "worker" && job.task.starts_with("Overlap fixture ") {
+            "overlap"
+        } else {
+            "normal"
+        };
+        cmd.args(["-I", "-u", "tests/fake.py", scenario]);
         cmd
     };
     protocol(Some(state), cmd, job, cwd, prompt, stop, save).await

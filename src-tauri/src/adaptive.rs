@@ -22,7 +22,7 @@ impl Board {
         if self.spec.alternates.is_empty() || !self.pending.is_empty() {
             return Ok(());
         }
-        let route = self.spec.route.as_ref().ok_or("Missing approved plan")?;
+        let route = self.route().cloned().ok_or("Missing approved plan")?;
         if self.live.is_empty() {
             self.live = route
                 .groups
@@ -47,7 +47,7 @@ impl Board {
                 let scope = author::load(Path::new(&j.work), files)?;
                 let body = compact::packet(
                     &scope,
-                    &j.task,
+                    &self.spec.goal(),
                     &self.waves[wave][slot],
                     &self.spec.excerpt,
                     self.spec.compact,

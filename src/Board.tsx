@@ -1,3 +1,4 @@
+import { PlanChanges } from "./Decisions";
 import { TaskGraph } from "./Architecture";
 import { RunDetails } from "./Teamwork";
 import { Checkpoints, Decisions, type Decision, type Gate } from "./Continuity";
@@ -20,6 +21,7 @@ export type Spec = {
   interval?: number;
   route?: Route;
   graph?: boolean;
+  replan?: boolean;
   authors?: import("./Authors").Author[];
   run_limit?: number;
   planner: string;
@@ -39,6 +41,16 @@ export type Spec = {
   retry: number;
 };
 export type Meta = {
+  adjusted?: Route;
+  splits?: {
+    wave: number;
+    at: number;
+    first: number;
+    second: number;
+    reason: string;
+    via: string;
+    discarded: string;
+  }[];
   verified?: number;
   sent_bytes?: number;
   full_bytes?: number;
@@ -284,8 +296,13 @@ export function Board({
       )}
       {!board.spec.demo && <Decisions board={board} t={t} active={active} />}
       <RunDetails t={t} board={board} />
+      <PlanChanges t={t} board={board} />
       {board.spec.route?.graph && (
-        <TaskGraph t={t} plan={board.spec.route} board={board} />
+        <TaskGraph
+          t={t}
+          plan={board.adjusted ?? board.spec.route}
+          board={board}
+        />
       )}
       {board.spec.route && (
         <details>
@@ -308,7 +325,8 @@ export function Board({
                 {board.spec.route ? (
                   <strong>
                     {board.live?.[i]?.[k] ??
-                      board.spec.route.groups[i]?.[k]?.author.model}{" "}
+                      (board.adjusted ?? board.spec.route).groups[i]?.[k]
+                        ?.author.model}{" "}
                     ·{" "}
                   </strong>
                 ) : (

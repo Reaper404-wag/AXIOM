@@ -1,11 +1,13 @@
 mod advisors;
 mod author;
+mod breakdown;
 mod bridge;
 pub mod cli;
 mod code_map;
 mod compact;
 mod context;
 mod continuation;
+mod decisions;
 mod editor;
 mod graph;
 mod memory;
@@ -109,6 +111,7 @@ impl Engine {
  CREATE TABLE IF NOT EXISTS reviews(hash TEXT PRIMARY KEY,answer TEXT);
  UPDATE jobs SET data=json_set(data,'$.stage','interrupted','$.error','Interrupted · Проверьте рабочую папку и расходы') WHERE json_extract(data,'$.stage') IN ('starting','codex','reviewing','applying','working','planning','verifying','integrating');").map_err(err)?;
         memory::init(&db)?;
+        decisions::init(&db)?;
         Ok(Self {
             pause: Default::default(),
             _guard: guard,
@@ -264,6 +267,8 @@ fn remember(state: State<'_, Engine>, path: String, memory: String) -> Res<()> {
 }
 #[derive(Deserialize)]
 struct Request {
+    #[serde(default)]
+    breakdown: bool,
     id: String,
     project: String,
     mode: String,
@@ -326,6 +331,8 @@ async fn run_job(engine: &Engine, j: &mut Job, rx: &mut watch::Receiver<bool>) -
     } else {
         let action = if j.mode == "ask" {
             "Answer questions, investigate code. No edits."
+        } else if plan && j.metadata["breakdown"] == true {
+            breakdown::INSTRUCTIONS
         } else if plan {
             "Plan only. Do not edit. Inspect the repo, briefly state assumptions and tests. End with 1 to 8 concrete implementation steps in the user's language. Start each step on its own line with the literal prefix STEP: and include exact repository-relative paths and acceptance criteria. No bullets or Markdown on these lines. Keep steps self-contained and use one line per step."
         } else {
@@ -339,12 +346,14 @@ async fn run_job(engine: &Engine, j: &mut Job, rx: &mut watch::Receiver<bool>) -
     }
     if !plan {
         j.diff = ws::patch(&cwd, &j.base)?;
+        decisions::check(engine, &j.project, &j.diff)?;
     }
     Ok(())
 }
 #[tauri::command]
 async fn start(state: State<'_, Engine>, request: Request) -> Res<String> {
     let Request {
+        breakdown,
         id,
         mut project,
         task,
@@ -354,7 +363,8 @@ async fn start(state: State<'_, Engine>, request: Request) -> Res<String> {
         skills,
         excerpt,
     } = request;
-    if !valid(&id)
+    if (breakdown && mode != "plan")
+        || !valid(&id)
         || !matches!(mode.as_str(), "plan" | "build" | "team" | "demo" | "ask")
         || task.trim().is_empty()
         || task.len() > 16000
@@ -382,6 +392,9 @@ async fn start(state: State<'_, Engine>, request: Request) -> Res<String> {
     }
     state.memory(&project)?;
     let mut package = context::package(&state, &project, &task, &skills, &excerpt, 5)?;
+    if breakdown {
+        package = decisions::goal(&package, &decisions::rules(&state, &project)?);
+    }
     let history = memory::hints(&state, &project, &task)?;
     if !history.is_empty() {
         package.push('\n');
@@ -389,6 +402,11 @@ async fn start(state: State<'_, Engine>, request: Request) -> Res<String> {
     }
     let mut j = Job {
         id: id.clone(),
+        metadata: if breakdown {
+            json!({"breakdown":true})
+        } else {
+            Value::Null
+        },
         context: package,
         project,
         task,
@@ -491,6 +509,7 @@ async fn apply(state: State<'_, Engine>, id: String) -> Res<()> {
     {
         return Err("Review required".into());
     }
+    decisions::check(&state, &j.project, &j.diff)?;
     j.endings = editor::endings(Path::new(&j.project), &j.diff);
     j.stage = "applying".into();
     state.save(&j, false)?;
@@ -582,6 +601,8 @@ pub fn run() {
             author::inspect_scope,
             router::route_mission,
             code_map::architecture,
+            decisions::decisions,
+            breakdown::decompose,
             mission::forecast_mission,
             mission::launch,
             mission::steer,
