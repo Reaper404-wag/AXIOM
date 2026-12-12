@@ -4,6 +4,7 @@ mod bridge;
 pub mod cli;
 mod code_map;
 mod context;
+mod continuation;
 mod editor;
 mod memory;
 mod mission;
@@ -38,6 +39,7 @@ fn now() -> u64 {
 #[serde(default)]
 struct Job {
     checkpoint: String,
+    result_hash: String,
     endings: Vec<(String, String)>,
     metadata: Value,
     context: String,
@@ -97,6 +99,7 @@ impl Engine {
         db.execute_batch("PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS projects(path TEXT PRIMARY KEY, memory TEXT NOT NULL DEFAULT '', touched INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, created INTEGER NOT NULL, data TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS job_source ON jobs(json_extract(data,'$.source')) WHERE json_extract(data,'$.mode')='mission';
  CREATE TABLE IF NOT EXISTS versions(project TEXT, name TEXT, created INTEGER, body TEXT);
  CREATE TABLE IF NOT EXISTS docs(project TEXT, name TEXT, hash TEXT, outline TEXT, PRIMARY KEY(project,name));
  CREATE VIRTUAL TABLE IF NOT EXISTS fragments USING fts5(project UNINDEXED, name, body, tokenize='unicode61');
@@ -570,6 +573,7 @@ pub fn run() {
             memory::experience,
             memory::update_experience,
             mission::pause_at_check,
+            continuation::mission_cost,
             context::insights,
             context::learn,
             context::forget,

@@ -338,3 +338,76 @@ mod tests {
         assert!(sensitive("app/.env.local"));
     }
 }
+
+// Estimate uncompressed tracked bytes. Two parallel workers must both fit before
+// any provider call. No automatic deletion of previous worktrees.
+pub fn tree_bytes(dir: &Path, base: &str) -> Res<u64> {
+    let listing = git(dir, &["ls-tree", "-r", "-l", "-z", base])?;
+    listing
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .try_fold(0u64, |sum, row| {
+            let bytes = match row.split_ascii_whitespace().nth(3) {
+                Some("-") => 0,
+                Some(n) => n.parse::<u64>().map_err(|_| "Invalid Git tree size")?,
+                None => return Err("Invalid Git tree".to_string()),
+            };
+            Ok(sum.saturating_add(bytes.max(4096)))
+        })
+}
+
+#[cfg(windows)]
+pub fn free_space(dir: &Path) -> Res<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let path: Vec<_> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut available = 0;
+    // The UTF-16 buffer is NUL terminated and lives through this synchronous call.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(format!("Disk space · {}", std::io::Error::last_os_error()));
+    }
+    Ok(available)
+}
+#[cfg(not(windows))]
+pub fn free_space(_dir: &Path) -> Res<u64> {
+    Ok(u64::MAX)
+}
+
+pub fn check_space(available: u64, tree: u64, patch: usize, copies: usize) -> Res<()> {
+    if copies == 0 {
+        return Ok(());
+    }
+    let need = tree
+        .saturating_add(patch as u64)
+        .saturating_mul(copies as u64)
+        .saturating_add(64 * 1024 * 1024);
+    if available < need {
+        return Err(format!(
+            "Мало места для рабочих копий / Low disk space · {} MiB < {} MiB",
+            available / 1048576,
+            need.div_ceil(1048576)
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod space_tests {
+    use super::*;
+    #[test]
+    fn full_batch_must_fit() {
+        let mib = 1 << 20;
+        assert!(check_space(80 * mib, 10 * mib, 0, 1).is_ok());
+        assert!(check_space(80 * mib, 10 * mib, 0, 2).is_err());
+        assert!(check_space(0, u64::MAX, 0, 0).is_ok());
+        assert!(check_space(100, u64::MAX, 100, 2).is_err());
+    }
+}

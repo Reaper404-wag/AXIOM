@@ -537,7 +537,10 @@ export function Tools(p: Props) {
                 )}
                 <div className="formgrid">
                   <label>
-                    {t("Бюджет на запуск, USD", "Per-run budget, USD")}
+                    {t(
+                      "На миссию со всеми продолжениями, USD",
+                      "Mission incl. restarts, USD",
+                    )}
                     <input
                       type="number"
                       step="0.01"

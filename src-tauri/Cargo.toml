@@ -1,6 +1,6 @@
 [package]
 name = "axiom"
-version = "0.8.0"
+version = "0.9.0"
 default-run = "axiom"
 edition = "2021"
 rust-version = "1.92"
@@ -42,4 +42,4 @@ name="axiom"
 path="src/lib.rs"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_Packaging_Appx", "Win32_Foundation"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Foundation"] }

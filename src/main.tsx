@@ -161,6 +161,13 @@ function App() {
     [amount, charge] = useState(""),
     [replayNote, setReplayNote] = useState(""),
     [restoreVerified, restore] = useState(false),
+    [resumeStats, setResumeStats] = useState<{
+      id: string;
+      spent: number;
+      held: number;
+      launches: number;
+    }>(),
+    [rerunWorkers, rerun] = useState(false),
     [resumeCap, setResumeCap] = useState(""),
     [fromPlan, approvePlan] = useState(false);
   const key = keys[model] || "";
@@ -430,6 +437,7 @@ function App() {
       id: crypto.randomUUID(),
       origin: j.id,
       restore_verified: restoreVerified,
+      rerun_workers: rerunWorkers,
       replay_note: restoreVerified ? replayNote.trim() : "",
       run_limit: Math.floor(+resumeCap * 1e6),
       budget: Math.floor(+budget * 1e6),
@@ -585,7 +593,7 @@ function App() {
           <aside>
             <div className="brand">
               <Logo />
-              AXIOM <small>0.8</small>
+              AXIOM <small>0.9</small>
             </div>
             <button
               className="new"
@@ -907,6 +915,15 @@ function App() {
                           <button
                             onClick={() => {
                               setReplayNote("");
+                              rerun(false);
+                              setResumeStats(undefined);
+                              invoke<{
+                                spent: number;
+                                held: number;
+                                launches: number;
+                              }>("mission_cost", { id: j.id })
+                                .then((r) => setResumeStats({ ...r, id: j.id }))
+                                .catch(message);
                               restore(false);
                               setResumeCap(
                                 String(
@@ -1211,10 +1228,78 @@ function App() {
               <>
                 <p>
                   {t(
-                    "Незавершённый этап повторится с новым бюджетом запуска. Разрешаю передать выбранным моделям их файлы и контекст, при исправлении — журнал проверки. Подтверждаю повторные проверки и ревью.",
-                    "Restart the incomplete step with a new run budget. I authorize sending selected files, context and repair logs to the configured models, running checks and review again.",
+                    "Лимит учитывает все запуски этой миссии. При продолжении незавершённые шаги повторятся. Разрешаю передать выбранным моделям их файлы и контекст, при исправлении — журнал проверки. Подтверждаю повторные проверки и ревью.",
+                    "The limit includes all runs of this mission. Restart incomplete steps. I authorize sending selected files, context and repair logs to the configured models, running checks and review again.",
                   )}
                 </p>
+                {resumeStats && resumeStats.id === j.id && (
+                  <section className="cadence">
+                    <b>
+                      {t("Запусков", "Runs")} {resumeStats.launches} ·{" "}
+                      {t("потрачено", "spent")}{" "}
+                      {"$" + (resumeStats.spent / 1e6).toFixed(6)}
+                    </b>
+                    {resumeStats.held > 0 ? (
+                      <p className="warning">
+                        {t(
+                          "Сверьте расходы в истории продолжений",
+                          "Resolve pending charges in mission history",
+                        )}{" "}
+                        · {"$" + (resumeStats.held / 1e6).toFixed(6)}
+                      </p>
+                    ) : (
+                      <small>
+                        {t(
+                          "Остаток миссии с учётом всех продолжений",
+                          "Remaining across all restarts",
+                        )}{" "}
+                        ·{" "}
+                        {"$" +
+                          (
+                            Math.max(
+                              0,
+                              Math.floor(+resumeCap * 1e6) - resumeStats.spent,
+                            ) / 1e6
+                          ).toFixed(6)}{" "}
+                        ·{" "}
+                        {t(
+                          "Действует и общий лимит API. Подписка Codex считается отдельно.",
+                          "Global API limit also applies. Codex subscription is separate.",
+                        )}
+                      </small>
+                    )}
+                    {+resumeCap * 1e6 >
+                      (j.metadata.spec.run_limit ?? 500000) && (
+                      <small className="warning">
+                        {t(
+                          "Вы увеличиваете лимит миссии.",
+                          "You are raising the mission limit.",
+                        )}
+                      </small>
+                    )}
+                  </section>
+                )}
+                {!restoreVerified && !!j.metadata.pending?.length && (
+                  <label>
+                    <span>
+                      <input
+                        type="checkbox"
+                        checked={rerunWorkers}
+                        onChange={(e) => rerun(e.target.checked)}
+                      />{" "}
+                      {t(
+                        "Заново запустить всех на этом этапе",
+                        "Restart every worker in this stage",
+                      )}
+                    </span>
+                    <small>
+                      {t(
+                        "По умолчанию AXIOM проверит и использует сохранённые патчи завершённых шагов. Повторный запуск может расходовать лимит. Обычный кеш запросов действует отдельно.",
+                        "By default AXIOM verifies and reuses saved patches from completed steps. Rerunning can consume quota. Request caching is separate.",
+                      )}
+                    </small>
+                  </label>
+                )}
                 {!!j.metadata.safe_id &&
                   !!j.metadata.verified &&
                   j.metadata.verified < j.metadata.cursor && (
@@ -1274,7 +1359,7 @@ function App() {
                   <pre>{JSON.stringify(j.metadata.spec, null, 2)}</pre>
                 </details>
                 <label>
-                  {t("Бюджет повторного запуска, USD", "Restart budget, USD")}
+                  {t("Лимит всей миссии, USD", "Total mission limit, USD")}
                   <input
                     type="number"
                     step="0.01"
@@ -1286,7 +1371,11 @@ function App() {
                 </label>
                 <button
                   disabled={
-                    !resumeCap || !(+resumeCap >= 0 && +resumeCap <= 1000)
+                    !resumeStats ||
+                    resumeStats.id !== j.id ||
+                    resumeStats.held > 0 ||
+                    !resumeCap ||
+                    !(+resumeCap >= 0 && +resumeCap <= 1000)
                   }
                   className="primary"
                   onClick={resume}

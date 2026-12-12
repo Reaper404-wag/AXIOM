@@ -404,7 +404,10 @@ export function Routing({
           </select>
         </label>
         <label>
-          {t("Бюджет на запуск, USD", "Run budget, USD")}
+          {t(
+            "На миссию со всеми продолжениями, USD",
+            "Mission incl. restarts, USD",
+          )}
           <input
             type="number"
             min={0}

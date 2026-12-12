@@ -29,6 +29,7 @@ pub struct Spec {
     pub interval: usize,
     pub restore_verified: bool,
     pub replay_note: String,
+    pub rerun_workers: bool,
 }
 #[derive(Default, Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -49,6 +50,13 @@ struct Board {
     check_failed: bool,
     idle: usize,
     ceiling: u64,
+    prior_cost: u64,
+    prior_runs: u64,
+    pending: Vec<String>,
+    pending_key: String,
+    reused: Vec<String>,
+    tree_bytes: u64,
+    free_bytes: u64,
 }
 impl Board {
     fn log(&mut self, text: impl Into<String>) {
@@ -404,6 +412,9 @@ async fn worker(
         }
     }
     .into();
+    if w.stage == "done" {
+        w.result_hash = worker_hash(&w);
+    }
     if let Err(error) = e.save(&w, false) {
         w.error = error;
     }
@@ -431,6 +442,71 @@ pub(super) fn touched(patch: &str) -> BTreeSet<String> {
     names
 }
 
+// An unfinished wave may have a durable result for just one slot. Bind it
+// to the exact staged input and task. Do not recover edits from a live folder.
+fn wave_key(j: &Job, b: &Board, steps: &[String]) -> String {
+    editor::digest(
+        json!([
+            j.project,
+            j.base,
+            editor::digest(&j.diff),
+            b.cursor,
+            steps,
+            b.spec.authors,
+            b.spec.route,
+            b.spec.excerpt
+        ])
+        .to_string(),
+    )
+}
+
+fn saved_worker(
+    e: &Engine,
+    j: &Job,
+    b: &Board,
+    key: &str,
+    slot: usize,
+    text: &str,
+) -> Res<Option<Job>> {
+    if b.pending_key != key {
+        return Ok(None);
+    }
+    let Some(id) = b.pending.get(slot) else {
+        return Ok(None);
+    };
+    let w = e.get(id)?;
+    if w.stage != "done" || !w.error.is_empty() || w.diff.is_empty() {
+        return Ok(None);
+    }
+    if w.mode != "worker"
+        || w.task != text
+        || w.project != j.project
+        || w.base != j.base
+        || !b.agents.contains(id)
+        || w.id != *id
+        || w.result_hash != worker_hash(&w)
+    {
+        return Err("Не удалось проверить сохранённый результат / Worker receipt mismatch".into());
+    }
+    Ok(Some(w))
+}
+
+fn worker_hash(w: &Job) -> String {
+    editor::digest(
+        json!([
+            w.id,
+            w.source,
+            w.base,
+            w.project,
+            w.task,
+            w.engine_model,
+            w.diff,
+            w.answer
+        ])
+        .to_string(),
+    )
+}
+
 async fn batch(
     e: &Engine,
     j: &mut Job,
@@ -445,7 +521,20 @@ async fn batch(
     }
     let mut children = vec![];
     let mut total = 0;
+    let key = wave_key(j, b, &steps);
+    let mut ready = Vec::new();
+    for (slot, text) in steps.iter().enumerate() {
+        ready.push(saved_worker(e, j, b, &key, slot, text)?);
+    }
+    let missing = ready.iter().filter(|x| x.is_none()).count();
+    b.free_bytes = ws::free_space(&e.home.join("work"))?;
+    ws::check_space(b.free_bytes, b.tree_bytes, j.diff.len(), missing)?;
+    let mut ids = Vec::new();
     for (slot, text) in steps.into_iter().enumerate() {
+        if let Some(w) = &ready[slot] {
+            ids.push(w.id.clone());
+            continue;
+        }
         let w = child_job(j, b, &text, "worker");
         let mut a = match prepare_worker(e, j, w, &b.spec, slot, b.cursor, keys) {
             Ok(a) => a,
@@ -458,6 +547,7 @@ async fn batch(
         if let Work::Scoped { ticket, .. } = &a.task {
             total += ticket.price;
         }
+        ids.push(a.job.id.clone());
         children.push(a);
     }
     if *rx.borrow() {
@@ -482,9 +572,19 @@ async fn batch(
             return Err(reason);
         }
     }
+    b.pending = ids;
+    b.pending_key = key;
+    for w in ready.iter().flatten() {
+        if !b.reused.contains(&w.id) {
+            b.reused.push(w.id.clone())
+        }
+        b.log(format!("↪ {} · готовый патч / saved patch", w.id));
+    }
     b.persist(e, j, "working")?;
-    let first = children.remove(0);
-    let mut results = {
+    let fresh = if children.is_empty() {
+        vec![]
+    } else {
+        let first = children.remove(0);
         let ledger = Mutex::new(&mut *j);
         if let Some(other) = children.pop() {
             let (left, right) = tokio::join!(
@@ -496,9 +596,18 @@ async fn batch(
             vec![worker(e, &ledger, first, rx.clone(), keys).await]
         }
     };
-    for r in &results {
+    for r in &fresh {
         add_usage(j, r)
     }
+    let mut fresh = fresh.into_iter();
+    let mut results = ready
+        .into_iter()
+        .map(|saved| {
+            saved
+                .or_else(|| fresh.next())
+                .ok_or_else(|| "Missing worker result".to_string())
+        })
+        .collect::<Res<Vec<_>>>()?;
     if *rx.borrow() {
         return Err("Stopped".into());
     }
@@ -528,6 +637,8 @@ async fn batch(
         ws::write_patch(dir, &combined, false)?;
     }
     j.diff = combined_patch(dir, j, b)?;
+    b.pending.clear();
+    b.pending_key.clear();
     for w in results.drain(..) {
         j.answer.push_str(&format!(
             "\n### {}\n{}\n",
@@ -976,11 +1087,16 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         work: work.to_string_lossy().to_string(),
         ..Default::default()
     };
+    let totals = if spec.origin.is_empty() {
+        continuation::Totals::default()
+    } else {
+        continuation::totals(e, &spec.origin)?
+    };
     let mut b = Board {
         spec: spec.clone(),
-        ceiling: spec
-            .budget
-            .min(advisors::used(e)?.saturating_add(spec.run_limit.unwrap_or(u64::MAX))),
+        ceiling: continuation::ceiling(spec.budget, advisors::used(e)?, spec.run_limit, &totals)?,
+        prior_cost: totals.spent,
+        prior_runs: totals.launches,
         ..Default::default()
     };
     if !spec.origin.is_empty() {
@@ -1043,6 +1159,10 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         b.gates = old.gates;
         b.symptoms = current.symptoms;
         b.agents = old.agents;
+        if !spec.restore_verified && !spec.rerun_workers {
+            b.pending = old.pending;
+            b.pending_key = old.pending_key;
+        }
         b.verification = old.verification;
         b.check_failed = old.check_failed;
         b.events = old.events;
@@ -1061,6 +1181,9 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
             if spec.quality == "economy" { 3 } else { 8 },
         )?;
     }
+    b.tree_bytes = ws::tree_bytes(dir, &j.base)?;
+    b.free_bytes = ws::free_space(&e.home.join("work"))?;
+    ws::check_space(b.free_bytes, b.tree_bytes, j.diff.len(), 1)?;
     j.metadata = json!(b);
     e.save(&j, true)?;
     let result = async {
@@ -1450,6 +1573,9 @@ mod tests {
     }
 
     fn fixture(gemini: bool) -> (String, std::thread::JoinHandle<()>) {
+        mock_worker(gemini, false)
+    }
+    fn mock_worker(gemini: bool, bad: bool) -> (String, std::thread::JoinHandle<()>) {
         use std::{
             io::{BufRead, BufReader, Read, Write},
             net::TcpListener,
@@ -1480,6 +1606,7 @@ mod tests {
                 let body=req["contents"][0]["parts"][0]["text"].as_str().unwrap();
                 assert!(body.contains("example.md") && !body.contains("price.js"));
                 let text=json!({"summary":"documented","edits":[{"path":"example.md","find":null,"replace":"200 minus 25% gives 150.\n"}]});
+                let text=if bad{json!({"summary":"invalid","edits":[]})}else{text};
                 json!({"usageMetadata":{"promptTokenCount":1000,"totalTokenCount":1100},"candidates":[{"content":{"parts":[{"text":text.to_string()}]}}]})
             }else{
                 let body=req["messages"][0]["content"].as_str().unwrap();
@@ -1531,6 +1658,92 @@ mod tests {
         );
         assert!(!json!(replay).to_string().contains("offline-example"));
     }
+    #[tokio::test]
+    async fn restart_reuses_only_completed_slot_without_cache() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("db");
+        let e = Engine::open(db.clone()).unwrap();
+        let mut spec = scoped_spec(&e, d.path());
+        spec.cache = false;
+        let (first, a) = fixture(false);
+        let (bad, b) = mock_worker(true, true);
+        let id = begin(
+            &e,
+            spec.clone(),
+            Keys::from([("Claude".into(), first), ("Gemini".into(), bad)]),
+        )
+        .await
+        .unwrap();
+        a.join().unwrap();
+        b.join().unwrap();
+        let paused = e.get(&id).unwrap();
+        assert_eq!(paused.stage, "paused", "{}", paused.error);
+        assert!(paused.diff.is_empty());
+        assert_eq!(paused.cost, 1000);
+        let worker = paused.metadata["pending"][0].as_str().unwrap();
+        let mut saved = e.get(worker).unwrap();
+        assert_eq!(saved.stage, "done");
+        drop(e);
+        let e = Engine::open(db).unwrap();
+        spec.origin = id.clone();
+        let keys = Keys::from([
+            ("Claude".into(), "offline".into()),
+            ("Gemini".into(), "offline".into()),
+        ]);
+        spec.id.replace_range(35.., "5");
+        spec.run_limit = Some(1000);
+        let blocked = e
+            .get(&begin(&e, spec.clone(), keys.clone()).await.unwrap())
+            .unwrap();
+        assert!(blocked.error.contains("Budget"), "{}", blocked.error);
+        assert_eq!(blocked.cost, 0);
+        spec.run_limit = Some(14000);
+        spec.id.replace_range(35.., "6");
+        spec.rerun_workers = true;
+        let all = e
+            .get(&begin(&e, spec.clone(), keys.clone()).await.unwrap())
+            .unwrap();
+        assert!(all.error.contains("Budget"));
+        spec.rerun_workers = false;
+        spec.id.replace_range(35.., "7");
+        let original = saved.clone();
+        saved.diff.push_str("bad");
+        e.save(&saved, false).unwrap();
+        let invalid = e
+            .get(&begin(&e, spec.clone(), keys).await.unwrap())
+            .unwrap();
+        assert!(
+            invalid.error.contains("receipt mismatch"),
+            "{}",
+            invalid.error
+        );
+        e.save(&original, false).unwrap();
+        spec.id.replace_range(35.., "8");
+        spec.origin = blocked.id;
+        let (ok, b) = fixture(true);
+        let done = e
+            .get(
+                &begin(
+                    &e,
+                    spec,
+                    Keys::from([("Claude".into(), "offline".into()), ("Gemini".into(), ok)]),
+                )
+                .await
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(done.stage, "ready", "{}", done.error);
+        b.join().unwrap();
+        assert_eq!(done.metadata["reused"], json!([worker]));
+        assert_eq!(done.metadata["prior_cost"], 1000);
+        assert_eq!(done.metadata["prior_runs"], 4);
+        assert_eq!(done.cost, 400);
+        assert_eq!(continuation::totals(&e, &id).unwrap().spent, 1400);
+        assert_eq!(done.cached, 0);
+        assert!(done.diff.contains("example.md") && done.diff.contains("discountPercent / 100"));
+        assert_eq!(ws::clean(Path::new(&done.project)).unwrap(), done.base);
+    }
+
     #[tokio::test]
     async fn team_preflight_stops_before_requests() {
         let d = tempfile::tempdir().unwrap();

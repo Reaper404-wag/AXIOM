@@ -34,6 +34,12 @@ export type Spec = {
 };
 export type Meta = {
   verified?: number;
+  prior_cost?: number;
+  prior_runs?: number;
+  pending?: string[];
+  reused?: string[];
+  tree_bytes?: number;
+  free_bytes?: number;
   gates?: Gate[];
   safe_id?: string;
   spec: Spec;
@@ -179,6 +185,7 @@ export function Board({
   active: boolean;
 }) {
   const [all, expand] = useState(false);
+  const cumulative = cost + (board.prior_cost ?? 0);
   return (
     <section className="board">
       <div className="row">
@@ -195,16 +202,49 @@ export function Board({
       {!board.spec.demo && board.spec.run_limit != null && (
         <div className="runmeter">
           <small>
-            API · ${(cost / 1e6).toFixed(4)} / $
+            API · ${(cumulative / 1e6).toFixed(4)} / $
             {(board.spec.run_limit / 1e6).toFixed(2)}
             {held > 0 &&
               " · " + t("резерв", "held") + " $" + (held / 1e6).toFixed(4)}
           </small>
           <progress
             max={Math.max(1, board.spec.run_limit)}
-            value={cost + held}
+            value={cumulative + held}
           />
         </div>
+      )}
+      {!!board.prior_runs && (
+        <small>
+          {t("До запуска", "Prior runs")} ·{" "}
+          {"$" + ((board.prior_cost ?? 0) / 1e6).toFixed(4)} ·{" "}
+          {t("этот запуск", "current run")} {"$" + (cost / 1e6).toFixed(4)}
+        </small>
+      )}
+      {!!board.reused?.length && (
+        <small>
+          {t(
+            "Готовых патчей без повторного вызова",
+            "Patches reused without another request",
+          )}{" "}
+          · {board.reused.length}
+        </small>
+      )}
+      {!board.spec.demo && !!board.free_bytes && (
+        <details>
+          <summary>
+            {t("Рабочие копии", "Working copies")} · ≈{" "}
+            {Math.ceil((board.tree_bytes ?? 0) / 1048576)} MiB{" "}
+            {t("на копию", "per copy")}
+          </summary>
+          <small>
+            {t("Свободно перед созданием копий", "Free before checkout")} ·{" "}
+            {(board.free_bytes / 1073741824).toFixed(2)} GiB.{" "}
+            {t(
+              "Оценка по файлам Git без зависимостей и результатов сборки. Старые копии сохраняются.",
+              "Estimate from tracked files, excluding dependencies and build output. Earlier copies are kept.",
+            )}
+          </small>
+        </details>
       )}
       {!board.spec.demo && board.gates && (
         <Checkpoints t={t} active={active} board={board} />
