@@ -30,7 +30,10 @@ impl Board {
                 .map(|g| g.iter().map(|s| s.author.model.clone()).collect())
                 .collect();
         }
-        let available = self.ceiling.saturating_sub(advisors::used(e)?);
+        let available = self
+            .ceiling
+            .saturating_sub(advisors::used(e)?)
+            .saturating_sub(route.acceptance_floor.unwrap_or(0));
         let mut assignments = Vec::new();
         let mut positions = Vec::new();
         let mut touched = BTreeSet::new();

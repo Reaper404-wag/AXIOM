@@ -1,3 +1,4 @@
+import { AcceptanceConsent } from "./Acceptance";
 import { workerKeys } from "./Authors";
 import Studio, { Rich } from "./Studio";
 import { Board, Feedback, Meta } from "./Board";
@@ -160,6 +161,7 @@ function App() {
     [toolbox, tools] = useState(""),
     [amount, charge] = useState(""),
     [replayNote, setReplayNote] = useState(""),
+    [confirmAcceptance, confirmReport] = useState(false),
     [restoreVerified, restore] = useState(false),
     [resumeStats, setResumeStats] = useState<{
       id: string;
@@ -437,6 +439,10 @@ function App() {
       id: crypto.randomUUID(),
       origin: j.id,
       restore_verified: restoreVerified,
+      accept_confirm:
+        confirmAcceptance && !restoreVerified
+          ? j.metadata.accept?.pending || ""
+          : "",
       rerun_workers: rerunWorkers,
       replay_note: restoreVerified ? replayNote.trim() : "",
       run_limit: Math.floor(+resumeCap * 1e6),
@@ -593,7 +599,7 @@ function App() {
           <aside>
             <div className="brand">
               <Logo />
-              AXIOM <small>0.13</small>
+              AXIOM <small>0.14</small>
             </div>
             <button
               className="new"
@@ -924,6 +930,7 @@ function App() {
                               }>("mission_cost", { id: j.id })
                                 .then((r) => setResumeStats({ ...r, id: j.id }))
                                 .catch(message);
+                              confirmReport(false);
                               restore(false);
                               setResumeCap(
                                 String(
@@ -1232,6 +1239,37 @@ function App() {
                     "The limit includes all runs of this mission. Restart incomplete steps. I authorize sending selected files, context and repair diagnostics to the configured models, running checks and review again.",
                   )}
                 </p>
+                {j.metadata.spec.acceptance && (
+                  <section className="cadence">
+                    <AcceptanceConsent
+                      t={t}
+                      policy={j.metadata.spec.acceptance}
+                    />
+                    {!!j.metadata.accept?.pending &&
+                      !j.metadata.accept.dirty &&
+                      !restoreVerified && (
+                        <>
+                          <p>
+                            {t(
+                              "У сохранённого патча остались неподтверждённые требования. Повторный запуск использует готовый отчёт. Если вы проверили патч самостоятельно, можно принять его вручную.",
+                              "The saved patch has unconfirmed requirements. Resuming reuses the saved assessment. You can manually accept this patch after checking it.",
+                            )}
+                          </p>
+                          <label className="consent">
+                            <input
+                              type="checkbox"
+                              checked={confirmAcceptance}
+                              onChange={(e) => confirmReport(e.target.checked)}
+                            />
+                            {t(
+                              "Я проверил этот патч и принимаю его вручную. Остальные проверки и ревью сохраняются.",
+                              "I reviewed this patch and accept it manually. Other checks and reviews still apply.",
+                            )}
+                          </label>
+                        </>
+                      )}
+                  </section>
+                )}
                 {resumeStats && resumeStats.id === j.id && (
                   <section className="cadence">
                     <b>
@@ -1302,8 +1340,17 @@ function App() {
                 )}
                 {!!j.metadata.safe_id &&
                   !!j.metadata.verified &&
-                  j.metadata.verified < j.metadata.cursor && (
+                  (j.metadata.verified < j.metadata.cursor ||
+                    j.metadata.accept?.dirty) && (
                     <label>
+                      {j.metadata.accept?.dirty && (
+                        <small>
+                          {t(
+                            "Проверенная точка вернёт патч до доработки. Повторная доработка не запускается.",
+                            "Restoring the checkpoint retrieves the pre-correction patch. No additional correction will run.",
+                          )}
+                        </small>
+                      )}
                       {t("Состояние для продолжения", "Resume from")}
                       <select
                         value={restoreVerified ? "verified" : "latest"}
@@ -1329,7 +1376,7 @@ function App() {
                       </small>
                     </label>
                   )}
-                {restoreVerified && (
+                {restoreVerified && !j.metadata.accept?.dirty && (
                   <label>
                     {t(
                       "Уточнение для исполнителей этапа",

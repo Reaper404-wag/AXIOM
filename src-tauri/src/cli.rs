@@ -144,19 +144,26 @@ pub fn run() -> Res<()> {
             }
             return Ok(());
         }
-        "show" => {
+        "show" | "accept" => {
             let id = args.get(1).ok_or("ID required")?;
             let j = rows(&home)?
                 .into_iter()
                 .find(|j| &j.id == id)
                 .ok_or("Not found")?;
-            println!("{}", json!(j));
+            if command == "accept" {
+                println!(
+                    "{}",
+                    json!(mission::acceptance::local(&j.diff, &args[2..])?)
+                );
+            } else {
+                println!("{}", json!(j));
+            }
             return Ok(());
         }
         "mission" | "demo" | "index" | "search" | "route" | "graph" | "architecture"
         | "decompose" | "experience" => {}
         _ => {
-            println!("AXIOM · {}\ndoctor | list | show ID | tui | demo | index DIR | search DIR WORDS | experience DIR [QUERY] | route DIR TASK | graph DIR GOAL STEP... | architecture DIR [FILE] | decompose DIR LINE... | mission DIR TASK --run\nmission uses your Codex subscription in a trusted, clean Git repository. The CLI never applies a patch automatically.",env!("CARGO_PKG_VERSION"));
+            println!("AXIOM · {}\ndoctor | list | show ID | accept ID CRITERION... | tui | demo | index DIR | search DIR WORDS | experience DIR [QUERY] | route DIR TASK | graph DIR GOAL STEP... | architecture DIR [FILE] | decompose DIR LINE... | mission DIR TASK --run\nmission uses your Codex subscription in a trusted, clean Git repository. The CLI never applies a patch automatically.",env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
     }

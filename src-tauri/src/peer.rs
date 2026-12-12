@@ -40,14 +40,15 @@ pub(super) fn sections(b: &Board, diff: &str, reviewer: &str) -> String {
     result
 }
 
-async fn read_only(
+pub(super) async fn read_only(
     e: &Engine,
     j: &mut Job,
     b: &mut Board,
     packet: String,
     stop: &mut watch::Receiver<bool>,
+    title: &str,
 ) -> Res<advisors::Reply> {
-    let mut child = child_job(j, b, "Ревью патча / Patch review", "ask");
+    let mut child = child_job(j, b, title, "ask");
     e.save(&child, true)?;
     b.persist(e, j, "reviewing")?;
     let result = providers::codex(e, &mut child, Path::new(&j.work), packet, stop, |c| {
@@ -131,7 +132,7 @@ pub(super) async fn review(
         b.persist(e, j, "reviewing")?;
         let bytes = packet.len();
         let reply = if model == "Codex" {
-            read_only(e, j, b, packet, stop).await?
+            read_only(e, j, b, packet, stop, "Ревью патча / Patch review").await?
         } else {
             advisors::ask(
                 e,

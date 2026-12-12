@@ -33,6 +33,8 @@ pub struct Plan {
     pub base: String,
     pub groups: Vec<Vec<Step>>,
     pub available: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_floor: Option<u64>,
     pub reserve: u64,
     pub indexed: usize,
     pub reused: usize,
@@ -53,7 +55,9 @@ impl Plan {
         self.groups.iter().flatten()
     }
     pub fn verify(&self, spec: &Spec, base: &str) -> Res<()> {
-        if self.base != base
+        if self.acceptance_floor
+            != mission::acceptance::allowance(spec, &spec.planned_goal(&self.rules))?
+            || self.base != base
             || spec.graph != self.graph.is_some()
             || self.fingerprint != fingerprint(spec, &self.graph)
             || self.ordered().count() > 60
@@ -95,6 +99,13 @@ fn fingerprint(spec: &Spec, graph: &Option<graph::Graph>) -> String {
     }
 }
 fn binding(spec: &Spec) -> String {
+    let original = base_binding(spec);
+    if let Some(policy) = &spec.acceptance {
+        return editor::digest(json!([original, policy, spec.check]).to_string());
+    }
+    original
+}
+fn base_binding(spec: &Spec) -> String {
     if spec.compact || !spec.alternates.is_empty() {
         return editor::digest(
             json!([
@@ -338,7 +349,10 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
     e.memory(&spec.project)?;
     let dir = Path::new(&spec.project);
     let rules = decisions::rules(e, &spec.project)?;
-    let goal = decisions::goal(&spec.task, &rules);
+    if let Some(p) = &spec.acceptance {
+        p.validate()?;
+    }
+    let goal = spec.planned_goal(&rules);
     let input = steps(spec)?;
     let (tasks, edges) = if spec.graph {
         if spec.steps.trim().is_empty() {
@@ -461,7 +475,15 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
             reason: String::new(),
         });
     }
-    let reserve = choose(&mut all, available, spec.quality == "economy")?;
+    let acceptance_floor = mission::acceptance::allowance(spec, &goal)?;
+    if !spec.cache && acceptance_floor.unwrap_or(0) > available {
+        return Err("Не хватает бюджета на приёмку / Acceptance budget insufficient".into());
+    }
+    let reserve = choose(
+        &mut all,
+        available.saturating_sub(acceptance_floor.unwrap_or(0)),
+        spec.quality == "economy",
+    )?;
     let mut groups: Vec<Vec<Step>> = vec![];
     if let Some(g) = &graph {
         let mut it = all.into_iter();
@@ -496,6 +518,7 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
         base,
         groups,
         reserve,
+        acceptance_floor,
         available,
         indexed: index["files"].as_u64().unwrap_or(0) as usize,
         reused: index["hits"].as_u64().unwrap_or(0) as usize,
@@ -514,6 +537,9 @@ pub async fn route_mission(
 ) -> Res<Plan> {
     let (_lease, _rx) = state.acquire("routing")?;
     if providers::executable().is_none() {
+        if spec.acceptance.as_ref().is_some_and(|p| p.model == "Codex") {
+            return Err("Codex CLI unavailable".into());
+        }
         models.retain(|m| m != "Codex")
     }
     propose(&state, &spec, &models, &local_model)

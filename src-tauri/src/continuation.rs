@@ -7,6 +7,7 @@ pub struct Totals {
     pub held: u64,
     pub launches: u64,
     pub replays: u64,
+    pub followups: u64,
 }
 
 pub fn totals(e: &Engine, id: &str) -> Res<Totals> {
@@ -26,7 +27,7 @@ pub fn totals(e: &Engine, id: &str) -> Res<Totals> {
       WHERE json_extract(j.data,'$.mode')='mission'
     )
     SELECT coalesce(sum(json_extract(data,'$.cost')),0),coalesce(sum(json_extract(data,'$.held')),0),count(*),
-        coalesce(sum(json_extract(data,'$.metadata.local_replays')),0)
+        coalesce(sum(json_extract(data,'$.metadata.local_replays')),0),coalesce(sum(json_extract(data,'$.metadata.accept.local_count')),0)
     FROM jobs JOIN family USING(id)"#;
     let r = db
         .query_row(sql, [id], |row| {
@@ -35,6 +36,7 @@ pub fn totals(e: &Engine, id: &str) -> Res<Totals> {
                 held: row.get(1)?,
                 launches: row.get(2)?,
                 replays: row.get(3)?,
+                followups: row.get(4)?,
             })
         })
         .map_err(err)?;

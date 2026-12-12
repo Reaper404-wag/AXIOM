@@ -1,3 +1,4 @@
+import { AcceptancePanel, type Policy, type Progress } from "./Acceptance";
 import { PlanChanges } from "./Decisions";
 import { TaskGraph } from "./Architecture";
 import { RunDetails } from "./Teamwork";
@@ -22,6 +23,7 @@ export type Spec = {
   route?: Route;
   graph?: boolean;
   replan?: boolean;
+  acceptance?: Policy | null;
   authors?: import("./Authors").Author[];
   run_limit?: number;
   planner: string;
@@ -42,6 +44,7 @@ export type Spec = {
 };
 export type Meta = {
   adjusted?: Route;
+  accept?: Progress;
   splits?: {
     wave: number;
     at: number;
@@ -295,6 +298,7 @@ export function Board({
         <Checkpoints t={t} active={active} board={board} />
       )}
       {!board.spec.demo && <Decisions board={board} t={t} active={active} />}
+      <AcceptancePanel t={t} board={board} />
       <RunDetails t={t} board={board} />
       <PlanChanges t={t} board={board} />
       {board.spec.route?.graph && (

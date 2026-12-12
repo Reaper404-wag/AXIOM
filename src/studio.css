@@ -910,3 +910,44 @@ aside .scroll {
 .rules button {
   font-size: 12px;
 }
+
+.acceptance {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.acceptance .criterion {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding: 12px 0 2px;
+}
+.acceptance .criterion .row {
+  color: #d7ba88;
+  margin-bottom: 5px;
+  font-size: 12px;
+}
+.acceptance .criterion.met .row {
+  color: #9ed7bd;
+}
+.acceptance .criterion.missing .row {
+  color: #f3a5a5;
+}
+.acceptance code {
+  display: block;
+  margin: 6px 0;
+  color: var(--lav);
+  font: 12px var(--mono);
+}
+.acceptance pre {
+  padding: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #101115;
+  border-radius: 6px;
+  font: 12px var(--mono);
+}
+.acceptance details {
+  margin-top: 12px;
+}
+.acceptance textarea {
+  min-height: 84px;
+}

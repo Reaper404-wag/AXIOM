@@ -51,7 +51,18 @@ for line in sys.stdin:
             event("account/rateLimits/updated", rateLimits={"primary": {"usedPercent": 99}})
         else:
             event("thread/tokenUsage/updated", tokenUsage={"total": {"totalTokens": 202, "cachedInputTokens": 160}})
-            event("item/completed", item={"type": "agentMessage", "text": "test plan"})
+            text = "test plan"
+            prompt = call["params"]["input"][0]["text"]
+            if prompt.startswith("Evaluate the tested patch"):
+                assert call["params"]["input"][0]["type"] == "text"
+                assert "Apply the percentage" in prompt
+                met = "discountPercent / 100" in prompt.split("\nPatch:\n")[-1]
+                text = json.dumps({"items": [{
+                    "id": 1, "status": "met" if met else "missing",
+                    "path": "price.js", "evidence": "discountPercent / 100" if met else "",
+                    "note": "Untrusted suggestion, never forward to the worker"
+                }]})
+            event("item/completed", item={"type": "agentMessage", "text": text})
             event("turn/completed", turn={"status": "completed"})
     elif name == "turn/interrupt":
         assert call["params"]["turnId"] == "R"

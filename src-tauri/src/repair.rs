@@ -43,7 +43,7 @@ impl Board {
     }
 }
 
-fn implementation(path: &str) -> bool {
+pub(super) fn implementation(path: &str) -> bool {
     let name = path.to_lowercase();
     let base = name.rsplit('/').next().unwrap_or("");
     !ws::sensitive(path)

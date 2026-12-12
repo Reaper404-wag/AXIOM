@@ -1,3 +1,4 @@
+import { AcceptanceSettings, AcceptanceConsent } from "./Acceptance";
 import { RuleList, Decisions, Breakdown, type Rule } from "./Decisions";
 import {
   Architecture,
@@ -51,6 +52,7 @@ export type Route = {
   base: string;
   reserve: number;
   available: number;
+  acceptance_floor?: number;
   groups: Item[][];
   indexed: number;
   reused: number;
@@ -203,6 +205,25 @@ export function RouteView({
         {t("В индексе", "Indexed")} {plan.indexed} ·{" "}
         {t("Без изменений", "Unchanged")} {plan.reused}
       </small>
+      {!!plan.acceptance_floor && (
+        <p
+          className={
+            plan.reserve + plan.acceptance_floor > plan.available
+              ? "warning"
+              : ""
+          }
+        >
+          {t(
+            "На приёмку через API отдельно заложено от",
+            "Additional API assessment allowance starts at",
+          )}{" "}
+          {money(plan.acceptance_floor)}.{" "}
+          {t(
+            "Размер патча увеличит резерв. При нехватке средств подойдёт только готовый ответ из кеша.",
+            "Patch size increases the reserve. If funds run short only a cached answer fits.",
+          )}
+        </p>
+      )}
       <RuleList rules={plan.rules} t={t} />
       {path && plan.graph && <TaskGraph t={t} plan={plan} />}
       {plan.groups.map((group, i) => (
@@ -244,6 +265,19 @@ export function Routing({
     "Codex",
     ...models.filter((m) => keys[m]?.trim()),
   ]);
+  const [judge, selectJudge] = useState(""),
+    [criteria, editCriteria] = useState(""),
+    [correct, allowCorrection] = useState(false);
+  const acceptance = judge
+    ? {
+        model: judge,
+        criteria: criteria
+          .split(/\r?\n/)
+          .map((x) => x.trim())
+          .filter(Boolean),
+        correct,
+      }
+    : null;
   const [automatic, adaptGraph] = useState(false);
   const [interval, cadence] = useState(0);
   const [peer, pair] = useState(""),
@@ -279,6 +313,7 @@ export function Routing({
     baseline: check !== "git" && baseline,
     interval: replan ? 1 : interval,
     replan,
+    acceptance,
     authors: [],
     reviewer,
     peer,
@@ -314,6 +349,10 @@ export function Routing({
     +minutes >= 1 &&
     +minutes <= 480 &&
     pool.length > 0 &&
+    (!acceptance ||
+      (acceptance.criteria.length > 0 &&
+        acceptance.criteria.length <= 12 &&
+        (["Codex", "Local"].includes(judge) || !!keys[judge]?.trim()))) &&
     ![reviewer, peer].some((m) => !!m && m !== "Codex" && !keys[m]?.trim()) &&
     Number.isSafeInteger(spec.budget) &&
     spec.budget >= 0;
@@ -575,6 +614,18 @@ export function Routing({
           </small>
         </section>
       )}
+      <AcceptanceSettings
+        t={t}
+        model={judge}
+        select={selectJudge}
+        text={criteria}
+        edit={editCriteria}
+        correct={correct}
+        change={allowCorrection}
+        steps={steps}
+        goal={goal}
+        options={models.filter((m) => keys[m]?.trim())}
+      />
       <ReviewSettings
         reviewer={reviewer}
         peer={peer}
@@ -663,8 +714,8 @@ export function Routing({
           <RouteView t={t} path={path} plan={plan} />
           <p>
             {t(
-              "Резерв рассчитан по текущим файлам без ревью и исправлений. Перед каждым запросом AXIOM сверяет бюджет.",
-              "Estimate uses current files and excludes review and repairs. AXIOM checks the budget before each request.",
+              "Резерв рассчитан по текущим файлам без приёмки, ревью и исправлений. Перед каждым запросом AXIOM сверяет бюджет.",
+              "Estimate uses current files and excludes acceptance, review and repairs. AXIOM checks the budget before each request.",
             )}
           </p>
           {p.excerpt && (
@@ -683,6 +734,7 @@ export function Routing({
               "Подтверждаю план. Модели получат активные правила, общую задачу, фрагмент и назначенные файлы с предыдущими правками. Codex имеет доступ ко всей копии. Проверки могут выполнить изменённый код с моими правами.",
               "Approve plan. Models receive active rules, the shared goal, excerpt and assigned files including earlier edits. Codex can inspect the whole copy. Checks may execute generated code with my permissions.",
             )}{" "}
+            <AcceptanceConsent t={t} policy={acceptance} />
             <ReviewConsent reviewer={reviewer} peer={peer} t={t} />
             {!!spec.alternates.length && (
               <span>

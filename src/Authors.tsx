@@ -10,6 +10,7 @@ export const initialLane = (): Lane => ({ model: "Codex", files: [] });
 export function workerKeys(
   spec: {
     authors?: Author[];
+    acceptance?: { model: string } | null;
     reviewer: string;
     peer?: string;
     alternates?: string[];
@@ -21,6 +22,7 @@ export function workerKeys(
   return Object.fromEntries(
     [
       spec.reviewer,
+      spec.acceptance?.model === "Local" ? "" : spec.acceptance?.model || "",
       spec.peer || "",
       ...(spec.alternates ?? []),
       spec.planner,

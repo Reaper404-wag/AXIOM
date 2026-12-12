@@ -1,4 +1,6 @@
 use super::*;
+#[path = "acceptance.rs"]
+pub mod acceptance;
 #[path = "adaptive.rs"]
 mod adaptive;
 #[path = "peer.rs"]
@@ -25,6 +27,9 @@ pub struct Spec {
     pub parallel: bool,
     pub graph: bool,
     pub replan: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acceptance: Option<acceptance::Policy>,
+    pub accept_confirm: String,
     pub skills: Vec<String>,
     pub excerpt: String,
     pub demo: bool,
@@ -46,11 +51,20 @@ pub struct Spec {
     pub rerun_workers: bool,
 }
 impl Spec {
-    fn goal(&self) -> String {
-        match &self.route {
-            Some(plan) => decisions::goal(&self.task, &plan.rules),
-            None => self.task.clone(),
+    pub fn planned_goal(&self, rules: &[decisions::Rule]) -> String {
+        let text = decisions::goal(&self.task, rules);
+        match &self.acceptance {
+            Some(p) => p.describe(&text),
+            None => text,
         }
+    }
+    fn goal(&self) -> String {
+        self.planned_goal(
+            self.route
+                .as_ref()
+                .map(|plan| plan.rules.as_slice())
+                .unwrap_or_default(),
+        )
     }
 }
 #[derive(Default, Serialize, Deserialize, Clone)]
@@ -59,6 +73,7 @@ struct Board {
     spec: Spec,
     waves: Vec<Vec<String>>,
     splits: Vec<replan::Split>,
+    accept: acceptance::Progress,
     replays: u8,
     local_replays: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -637,10 +652,13 @@ async fn batch(
         b.agents.truncate(count);
         return Err("Stopped".into());
     }
-    let keep = if target.is_some() {
+    let keep = if target.is_some_and(|t| t.symptom == "acceptance") {
+        b.accept.reserve
+    } else if target.is_some() {
         repair::future_reserve(b)
+            .saturating_add(b.route().and_then(|r| r.acceptance_floor).unwrap_or(0))
     } else {
-        0
+        b.route().and_then(|r| r.acceptance_floor).unwrap_or(0)
     };
     if let Err(error) = advisors::reserve(e, j, total, b.ceiling.saturating_sub(keep)) {
         b.agents.truncate(count);
@@ -661,10 +679,15 @@ async fn batch(
         }
     }
     if let Some(t) = target {
-        b.attempts += 1;
-        b.failures.push(t.identity.clone());
-        if let Some(d) = b.decisions.last_mut() {
-            d.status = "working".into()
+        if t.symptom == "acceptance" {
+            b.accept.local_count = 1;
+            b.accept.spent = true;
+        } else {
+            b.attempts += 1;
+            b.failures.push(t.identity.clone());
+            if let Some(d) = b.decisions.last_mut() {
+                d.status = "working".into()
+            }
         }
         b.log(format!("↻ {} · {} · {}", t.owner.model, t.path, t.symptom));
     }
@@ -757,6 +780,19 @@ async fn batch(
         if !b.spec.peer.is_empty() {
             for path in touched(&w.diff) {
                 b.writers.entry(path).or_default().insert(provider.clone());
+            }
+        }
+        if target.is_none() && b.spec.acceptance.is_some() {
+            for path in touched(&w.diff) {
+                b.accept
+                    .owners
+                    .entry(path)
+                    .or_default()
+                    .push(repair::Owner {
+                        wave: b.cursor,
+                        slot,
+                        model: provider.clone(),
+                    });
             }
         }
         if target.is_none() && b.spec.retry > 0 {
@@ -1001,6 +1037,7 @@ async fn gate(
             }
         }
         if passed {
+            b.accept.dirty = false;
             b.owners.clear();
             b.verified = b.cursor;
             b.safe_id = j.id.clone();
@@ -1023,7 +1060,7 @@ async fn gate(
             b.decision(&symptom, "empty", None);
             return Err("Тесты не найдены / No tests executed".into());
         }
-        if b.spec.demo || b.spec.retry == 0 || pause_requested(e) {
+        if b.accept.dirty || b.spec.demo || b.spec.retry == 0 || pause_requested(e) {
             b.decision(&symptom, "disabled", None);
             return Err("Проверка не прошла / Verification failed".into());
         }
@@ -1175,6 +1212,7 @@ async fn execute(
         b.cursor += 1;
         b.persist(e, j, "working")?;
     }
+    acceptance::run(e, j, b, keys, &mut stop).await?;
     if !b.spec.reviewer.is_empty() && !b.spec.demo {
         peer::review(e, j, b, keys, &mut stop).await?;
     }
@@ -1188,6 +1226,15 @@ fn validate_team(spec: &Spec, keys: &Keys, rules: &[decisions::Rule]) -> Res<()>
     }
     let mut files = BTreeSet::new();
     let mut required = vec![];
+    if let Some(p) = &spec.acceptance {
+        p.validate()?;
+        if spec.route.is_none() {
+            return Err("Приёмка требует автоподбор / Choose team before acceptance".into());
+        }
+        if !matches!(p.model.as_str(), "Codex" | "Local") {
+            required.push(&p.model);
+        }
+    }
     if spec.route.is_none()
         && spec.steps.trim().is_empty()
         && spec.quality != "economy"
@@ -1252,6 +1299,11 @@ fn validate_team(spec: &Spec, keys: &Keys, rules: &[decisions::Rule]) -> Res<()>
 
 pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
     if !valid(&spec.id)
+        || (!spec.accept_confirm.is_empty()
+            && (spec.acceptance.is_none()
+                || spec.origin.is_empty()
+                || spec.restore_verified
+                || spec.accept_confirm.len() != 64))
         || spec.task.trim().is_empty()
         || spec.task.len() > 16000
         || spec.steps.len() > 48000
@@ -1287,6 +1339,7 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         spec.route = None;
         spec.graph = false;
         spec.replan = false;
+        spec.acceptance = None;
         spec.interval = 0;
         spec.planner.clear();
         spec.check = "git".into();
@@ -1322,6 +1375,7 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
                     .budget
                     .saturating_sub(advisors::used(e)?)
                     .min(spec.run_limit.unwrap_or(u64::MAX))
+                    .saturating_sub(route.acceptance_floor.unwrap_or(0))
         {
             return Err("Бюджет изменился / Recalculate the plan".into());
         }
@@ -1377,6 +1431,7 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
             || old.spec.demo != spec.demo
             || old.spec.retry != spec.retry
             || old.spec.baseline != spec.baseline
+            || old.spec.acceptance != spec.acceptance
             || old.spec.replan != spec.replan
             || old.spec.graph != spec.graph
             || old.spec.route != spec.route
@@ -1391,6 +1446,27 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
             || old.spec.planner != spec.planner
         {
             return Err("Team changed".into());
+        }
+        b.accept = old.accept;
+        if spec.restore_verified && current.accept.dirty {
+            // The last passing snapshot predates the first judgment. Reuse an
+            // exact report if this patch is restored after a failed correction.
+            b.accept.reports = current.accept.reports;
+        }
+        b.accept.spent = totals.followups > 0;
+        b.accept.local_count = 0;
+        if !spec.accept_confirm.is_empty() {
+            if b.accept.dirty
+                || b.accept.pending != spec.accept_confirm
+                || !b
+                    .accept
+                    .reports
+                    .last()
+                    .is_some_and(|r| r.matches(&spec.accept_confirm, &prev.diff))
+            {
+                return Err("Патч или отчёт изменился / Acceptance mismatch".into());
+            }
+            b.accept.manual = spec.accept_confirm.clone();
         }
         b.cursor = old.cursor;
         b.waves = old.waves;
@@ -1440,6 +1516,9 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         b.verification = old.verification;
         b.check_failed = old.check_failed;
         b.events = old.events;
+        if !spec.accept_confirm.is_empty() {
+            b.log("Ручная приёмка / Manually accepted");
+        }
         b.idle = 0;
         b.log(format!("↻ {} · {}", spec.origin, b.cursor));
         j.diff = prev.diff;
