@@ -182,7 +182,16 @@ Use compact replacements. Escape JSON strings. A null file does not exist: creat
     )
 }
 
+#[cfg(test)]
 pub fn apply(dir: &Path, scope: &Scope, reply: &str) -> Res<String> {
+    apply_visible(dir, scope, reply, compact::Visible::new())
+}
+pub fn apply_visible(
+    dir: &Path,
+    scope: &Scope,
+    reply: &str,
+    mut visible: compact::Visible,
+) -> Res<String> {
     let s = reply.trim();
     let raw = s
         .strip_prefix("```json")
@@ -220,6 +229,7 @@ pub fn apply(dir: &Path, scope: &Scope, reply: &str) -> Res<String> {
                         edit.path
                     ));
                 }
+                compact::validate(&mut visible, &edit.path, &find, &replacement)?;
                 let changed = before.replacen(&find, &replacement, 1);
                 if current.contains("\r\n") {
                     changed.replace('\n', "\r\n")

@@ -11,6 +11,8 @@ export function workerKeys(
   spec: {
     authors?: Author[];
     reviewer: string;
+    peer?: string;
+    alternates?: string[];
     planner: string;
     route?: import("./Routing").Route;
   },
@@ -19,6 +21,8 @@ export function workerKeys(
   return Object.fromEntries(
     [
       spec.reviewer,
+      spec.peer || "",
+      ...(spec.alternates ?? []),
       spec.planner,
       ...(spec.authors || []).map((a) => a.model),
       ...(spec.route?.groups.flat().map((s) => s.author.model) ?? []),

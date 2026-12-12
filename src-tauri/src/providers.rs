@@ -118,9 +118,20 @@ pub async fn codex(
     if *stop.borrow() {
         return Err("Stopped".into());
     }
-    let mut cmd =
-        std::process::Command::new(executable().ok_or("Codex CLI · Set AXIOM_CODEX_PATH")?);
-    cmd.args(["app-server", "--listen", "stdio://"]);
+    #[cfg(not(test))]
+    let cmd = {
+        let mut cmd =
+            std::process::Command::new(executable().ok_or("Codex CLI · Set AXIOM_CODEX_PATH")?);
+        cmd.args(["app-server", "--listen", "stdio://"]);
+        cmd
+    };
+    #[cfg(test)]
+    let cmd = {
+        // Unit tests never use the installed client or consume account quota.
+        let mut cmd = std::process::Command::new("python");
+        cmd.args(["-I", "-u", "tests/fake.py", "normal"]);
+        cmd
+    };
     protocol(Some(state), cmd, job, cwd, prompt, stop, save).await
 }
 async fn protocol(

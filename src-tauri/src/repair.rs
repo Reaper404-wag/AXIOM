@@ -160,7 +160,7 @@ pub(super) fn diagnose(b: &Board, j: &Job, symptom: &str) -> Result<Target, &'st
         {
             continue;
         }
-        let assigned = if let Some(route) = &b.spec.route {
+        let mut assigned = if let Some(route) = &b.spec.route {
             let Some(step) = route.groups.get(owner.wave).and_then(|g| g.get(owner.slot)) else {
                 continue;
             };
@@ -168,6 +168,9 @@ pub(super) fn diagnose(b: &Board, j: &Job, symptom: &str) -> Result<Target, &'st
         } else {
             b.spec.authors.get(owner.slot).cloned().unwrap_or_default()
         };
+        if let Some(live) = b.model(owner.wave, owner.slot) {
+            assigned.model = live.to_owned()
+        }
         if assigned.model != owner.model
             || (assigned.model != "Codex" && !assigned.files.contains(path))
         {
@@ -227,6 +230,9 @@ pub(super) fn verify_patch(dir: &Path, tree: &str, path: &str) -> Res<()> {
 }
 
 pub(super) fn future_reserve(b: &Board) -> u64 {
+    if !b.projected.is_empty() {
+        return b.projected.iter().skip(b.cursor).sum();
+    }
     b.spec
         .route
         .iter()

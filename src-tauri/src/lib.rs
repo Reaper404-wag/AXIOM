@@ -3,6 +3,7 @@ mod author;
 mod bridge;
 pub mod cli;
 mod code_map;
+mod compact;
 mod context;
 mod continuation;
 mod editor;

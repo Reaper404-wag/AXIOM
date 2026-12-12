@@ -1,3 +1,4 @@
+import { RunDetails } from "./Teamwork";
 import { Checkpoints, Decisions, type Decision, type Gate } from "./Continuity";
 import { RouteView, type Route } from "./Routing";
 import React, { useEffect, useState } from "react";
@@ -26,6 +27,9 @@ export type Spec = {
   minutes: number;
   reserve: number;
   reviewer: string;
+  peer?: string;
+  alternates?: string[];
+  compact?: boolean;
   check: string;
   budget: number;
   demo: boolean;
@@ -34,6 +38,19 @@ export type Spec = {
 };
 export type Meta = {
   verified?: number;
+  sent_bytes?: number;
+  full_bytes?: number;
+  switches?: {
+    at: number;
+    wave: number;
+    slot: number;
+    from: string;
+    to: string;
+    old_price: number;
+    new_price: number;
+  }[];
+  receipts?: { model: string; cost: number; bytes: number; tokens: number }[];
+  live?: string[][];
   prior_cost?: number;
   prior_runs?: number;
   pending?: string[];
@@ -55,7 +72,13 @@ export type Meta = {
 type Agent = {
   engine_model: string;
   payout?: { cost: number };
-  metadata?: { files?: string[]; cacheHit?: boolean };
+  metadata?: {
+    files?: string[];
+    cacheHit?: boolean;
+    partial?: string[];
+    original?: number;
+    packed?: number;
+  };
   id: string;
   stage: string;
   mode: string;
@@ -160,6 +183,12 @@ function AgentRow({
           {agent.metadata?.files && (
             <code>{agent.metadata.files.join(" · ")}</code>
           )}
+          {!!agent.metadata?.partial?.length && (
+            <p>
+              {t("Фрагменты", "Excerpts")} · {agent.metadata.partial.join(", ")}{" "}
+              · {agent.metadata.original} → {agent.metadata.packed} B
+            </p>
+          )}
           {active && agent.stage === "codex" && <Feedback id={id} t={t} />}
           {agent.messages?.map((s, i) => (
             <p key={i}>↳ {s}</p>
@@ -252,6 +281,7 @@ export function Board({
         <Checkpoints t={t} active={active} board={board} />
       )}
       {!board.spec.demo && <Decisions board={board} t={t} active={active} />}
+      <RunDetails t={t} board={board} />
       {board.spec.route && (
         <details>
           <summary>{t("Как выбрана команда", "Team selection")}</summary>
@@ -272,7 +302,9 @@ export function Board({
               <div key={k}>
                 {board.spec.route ? (
                   <strong>
-                    {board.spec.route.groups[i]?.[k]?.author.model} ·{" "}
+                    {board.live?.[i]?.[k] ??
+                      board.spec.route.groups[i]?.[k]?.author.model}{" "}
+                    ·{" "}
                   </strong>
                 ) : (
                   board.spec.authors?.[k] && (

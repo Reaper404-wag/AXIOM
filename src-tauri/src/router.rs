@@ -81,6 +81,22 @@ impl Plan {
     }
 }
 fn binding(spec: &Spec) -> String {
+    if spec.compact || !spec.alternates.is_empty() {
+        return editor::digest(
+            json!([
+                spec.project,
+                spec.task,
+                spec.steps,
+                spec.parallel,
+                spec.excerpt,
+                spec.quality,
+                spec.cache,
+                spec.compact,
+                spec.alternates
+            ])
+            .to_string(),
+        );
+    }
     editor::digest(
         json!([
             spec.project,
@@ -241,7 +257,7 @@ fn price(s: &Step) -> u64 {
         .unwrap()
         .price
 }
-fn choose(steps: &mut [Step], available: u64, economy: bool) -> Res<u64> {
+pub(crate) fn choose(steps: &mut [Step], available: u64, economy: bool) -> Res<u64> {
     // Pareto frontier for up to sixty tasks. Preserve cheaper alternatives until all steps fit.
     let mut frontier = BTreeMap::from([(0u64, (0i32, Vec::<usize>::new()))]);
     for step in steps.iter() {
@@ -334,7 +350,7 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
             .filter(|s| author::check_tracking(dir, s).is_ok());
         let prompt = scope
             .as_ref()
-            .map(|s| author::prompt(s, &spec.task, &task, &spec.excerpt));
+            .map(|s| compact::packet(s, &spec.task, &task, &spec.excerpt, spec.compact).body);
         let mut options = vec![];
         for model in models {
             let (price, cached) = if model == "Codex" {

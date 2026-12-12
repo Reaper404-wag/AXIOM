@@ -1,3 +1,4 @@
+import { ReviewConsent, ReviewSettings } from "./Teamwork";
 import { Experience, Cadence, RecoverySettings } from "./Continuity";
 import { Routing } from "./Routing";
 import { Writer, initialLane, workerKeys, Lane } from "./Authors";
@@ -135,6 +136,8 @@ export function Tools(p: Props) {
     [reviewer, review] = useState(""),
     [cache, memo] = usePref("cache", "yes");
   const [interval, cadence] = useState(0);
+  const [peer, pair] = useState(""),
+    [compact, pack] = useState(false);
   const [baseline, setBaseline] = useState(false);
   const [planner, manage] = useState("Codex");
   const [members, team] = useState(["Claude"]),
@@ -204,6 +207,8 @@ export function Tools(p: Props) {
       goal,
       steps,
       reviewer,
+      peer,
+      compact,
       planner,
       parallel,
       minutes,
@@ -242,6 +247,8 @@ export function Tools(p: Props) {
       demo,
       quality,
       reviewer: demo ? "" : reviewer,
+      peer: demo ? "" : peer,
+      compact: !demo && compact,
       cache: cache === "yes",
       budget: limit,
     };
@@ -293,6 +300,7 @@ export function Tools(p: Props) {
     quality,
     lanes,
     capValue,
+    compact,
     limit,
   ]);
   function launch(demo: boolean) {
@@ -533,8 +541,8 @@ export function Tools(p: Props) {
                 {two && (
                   <small>
                     {t(
-                      "Второй исполнитель работает только над строками с +. Основной выполняет последовательные шаги и исправления.",
-                      "The second worker handles + steps only. The primary handles sequential steps and repairs.",
+                      "Второй исполнитель берёт шаги с +. Последовательные шаги выполняет основной. Автоисправление получает автор изменения.",
+                      "The second worker handles + steps. The primary handles sequential steps. Repairs go to the author of the change.",
                     )}
                   </small>
                 )}
@@ -604,23 +612,7 @@ export function Tools(p: Props) {
                       onChange={(e) => duration(e.target.value)}
                     />
                   </label>
-                  <label>
-                    {t("Финальное ревью", "Final review")}
-                    <select
-                      value={reviewer}
-                      onChange={(e) => {
-                        review(e.target.value);
-                        agree(false);
-                      }}
-                    >
-                      <option value="">{t("Вручную", "Manual")}</option>
-                      {models.map((m) => (
-                        <option value={m} key={m}>
-                          {full[m]}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+
                   <label>
                     {t("Повторное использование", "Reuse")}
                     <select
@@ -636,6 +628,16 @@ export function Tools(p: Props) {
                     </select>
                   </label>
                 </div>
+                <ReviewSettings
+                  reviewer={reviewer}
+                  peer={peer}
+                  review={review}
+                  pair={pair}
+                  compact={compact}
+                  pack={pack}
+                  t={t}
+                  choices={models}
+                />
                 <Cadence t={t} value={interval} set={cadence} check={check} />
                 <RecoverySettings
                   t={t}
@@ -714,6 +716,7 @@ export function Tools(p: Props) {
                     (m) =>
                       !keys[m]?.trim() &&
                       m !== reviewer &&
+                      m !== peer &&
                       !(paidPlan && m === planner),
                   )
                   .map((m) => (
@@ -725,12 +728,18 @@ export function Tools(p: Props) {
                       {t("Подключить", "Connect")} {m}
                     </button>
                   ))}
+                {peer && peer !== "Codex" && !keys[peer]?.trim() && (
+                  <button onClick={() => go("accounts")}>
+                    {t("Подключить", "Connect")} {peer}
+                    <ArrowRight />
+                  </button>
+                )}
                 {paidPlan && !keys[planner] && (
                   <button className="chosen" onClick={() => go("accounts")}>
                     {t("Подключить", "Connect")} {planner}
                   </button>
                 )}
-                {reviewer && !keys[reviewer] && (
+                {reviewer && reviewer !== "Codex" && !keys[reviewer] && (
                   <button className="chosen" onClick={() => go("accounts")}>
                     {t("Подключить", "Connect")} {reviewer}
                     <ArrowRight />
@@ -762,12 +771,7 @@ export function Tools(p: Props) {
                   {paidPlan &&
                     t("Разрешаю планирование через ", "Allow planning via ")}
                   {paidPlan && planner}{" "}
-                  {reviewer &&
-                    t(
-                      "Разрешаю отправить задачу и весь будущий патч без дополнительного просмотра в ",
-                      "I authorize sending the task and entire future patch without a preview to ",
-                    )}
-                  {reviewer}
+                  <ReviewConsent reviewer={reviewer} peer={peer} t={t} />
                 </label>
                 <div className="row launchbar">
                   <button
@@ -785,7 +789,9 @@ export function Tools(p: Props) {
                       ) ||
                       (paidPlan && !keys[planner]?.trim()) ||
                       !goal.trim() ||
-                      (!!reviewer && !keys[reviewer]?.trim()) ||
+                      [reviewer, peer].some(
+                        (m) => !!m && m !== "Codex" && !keys[m]?.trim(),
+                      ) ||
                       !(+minutes > 0 && +minutes <= 480) ||
                       !path ||
                       !Number.isFinite(limit) ||

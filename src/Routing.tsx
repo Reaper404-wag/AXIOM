@@ -1,3 +1,4 @@
+import { ReviewConsent, ReviewSettings } from "./Teamwork";
 import { Cadence, RecoverySettings } from "./Continuity";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -229,6 +230,8 @@ export function Routing({
     ...models.filter((m) => keys[m]?.trim()),
   ]);
   const [interval, cadence] = useState(0);
+  const [peer, pair] = useState(""),
+    [compact, pack] = useState(false);
   const [baseline, setBaseline] = useState(false);
   const [retry, retries] = useState("0");
   const [policy, setPolicy] = useState("balanced"),
@@ -242,6 +245,8 @@ export function Routing({
     [consent, agree] = useState(false),
     [reviewer, review] = useState("");
   const [proposal, show] = useState<{ stamp: string; plan: Route }>();
+  const [adaptive, adapt] = useState(false);
+  const candidates = enabled.filter((m) => m !== "Codex" && keys[m]?.trim());
   const spec = {
     project: path,
     task: goal,
@@ -257,6 +262,9 @@ export function Routing({
     interval,
     authors: [],
     reviewer,
+    peer,
+    compact,
+    alternates: adaptive && candidates.length > 1 ? candidates : [],
     planner: "",
     demo: false,
     excerpt: p.excerpt,
@@ -286,6 +294,7 @@ export function Routing({
     +minutes >= 1 &&
     +minutes <= 480 &&
     pool.length > 0 &&
+    ![reviewer, peer].some((m) => !!m && m !== "Codex" && !keys[m]?.trim()) &&
     Number.isSafeInteger(spec.budget) &&
     spec.budget >= 0;
   async function calculate() {
@@ -445,17 +454,7 @@ export function Routing({
             ))}
           </select>
         </label>
-        <label>
-          {t("Финальное ревью", "Final review")}
-          <select value={reviewer} onChange={(e) => review(e.target.value)}>
-            <option value="">{t("Вручную", "Manual")}</option>
-            {models
-              .filter((m) => keys[m]?.trim())
-              .map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-          </select>
-        </label>
+
         <label>
           {t("Кеш ответов", "Response cache")}
           <select
@@ -467,6 +466,49 @@ export function Routing({
           </select>
         </label>
       </div>
+      {candidates.length > 1 && (
+        <section className="cadence">
+          <label className="consent">
+            <input
+              type="checkbox"
+              checked={adaptive}
+              onChange={(e) => adapt(e.target.checked)}
+            />
+            {t(
+              "Перераспределять шаги при нехватке бюджета",
+              "Reassign steps if the budget runs short",
+            )}
+          </label>
+          <small>
+            {t(
+              "Разрешаю этим моделям получать задачу, фрагмент и файлы заменяемого исполнителя",
+              "These models may receive the task, excerpt and assigned files",
+            )}{" "}
+            · {candidates.join(", ")}.{" "}
+            {t(
+              "Назначения Codex фиксированы.",
+              "Codex assignments stay fixed.",
+            )}
+          </small>
+        </section>
+      )}
+      <ReviewSettings
+        reviewer={reviewer}
+        peer={peer}
+        review={review}
+        pair={pair}
+        compact={compact}
+        pack={pack}
+        t={t}
+        choices={models.filter((m) => keys[m]?.trim())}
+      />
+      {[reviewer, peer].some(
+        (m) => !!m && m !== "Codex" && !keys[m]?.trim(),
+      ) && (
+        <button onClick={connect}>
+          {t("Подключить ревьюера", "Connect reviewer")}
+        </button>
+      )}
       <Cadence t={t} value={interval} set={cadence} check={check} />
       <RecoverySettings
         t={t}
@@ -516,12 +558,17 @@ export function Routing({
               "Подтверждаю план. Модели получат общую задачу, фрагмент и назначенные файлы с предыдущими правками. Codex имеет доступ ко всей копии. Проверки могут выполнить изменённый код с моими правами.",
               "Approve plan. Models receive the shared goal, excerpt and assigned files including earlier edits. Codex can inspect the whole copy. Checks may execute generated code with my permissions.",
             )}{" "}
-            {reviewer &&
-              t(
-                "Задача и весь патч уйдут на ревью в ",
-                "The goal and entire patch will be sent to ",
-              )}
-            {reviewer}
+            <ReviewConsent reviewer={reviewer} peer={peer} t={t} />
+            {!!spec.alternates.length && (
+              <span>
+                {" "}
+                {t(
+                  "Разрешаю замены в пределах выбранных файлов",
+                  "Allow substitutions within the selected files",
+                )}{" "}
+                · {spec.alternates.join(", ")}.
+              </span>
+            )}
           </label>
         </>
       )}
