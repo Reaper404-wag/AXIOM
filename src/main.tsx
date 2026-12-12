@@ -159,6 +159,8 @@ function App() {
     [skillSet, skills] = useState<string[]>([]),
     [toolbox, tools] = useState(""),
     [amount, charge] = useState(""),
+    [replayNote, setReplayNote] = useState(""),
+    [restoreVerified, restore] = useState(false),
     [resumeCap, setResumeCap] = useState(""),
     [fromPlan, approvePlan] = useState(false);
   const key = keys[model] || "";
@@ -427,6 +429,8 @@ function App() {
       ...j.metadata.spec,
       id: crypto.randomUUID(),
       origin: j.id,
+      restore_verified: restoreVerified,
+      replay_note: restoreVerified ? replayNote.trim() : "",
       run_limit: Math.floor(+resumeCap * 1e6),
       budget: Math.floor(+budget * 1e6),
     };
@@ -581,7 +585,7 @@ function App() {
           <aside>
             <div className="brand">
               <Logo />
-              AXIOM <small>0.7</small>
+              AXIOM <small>0.8</small>
             </div>
             <button
               className="new"
@@ -738,6 +742,7 @@ function App() {
                   )}
                   {j.metadata?.spec && (
                     <Board
+                      key={j.id}
                       t={t}
                       board={j.metadata}
                       active={!!active}
@@ -901,6 +906,8 @@ function App() {
                         !j.metadata?.spec.demo && (
                           <button
                             onClick={() => {
+                              setReplayNote("");
+                              restore(false);
                               setResumeCap(
                                 String(
                                   (j.metadata?.spec.run_limit ?? 500000) / 1e6,
@@ -1208,7 +1215,64 @@ function App() {
                     "Restart the incomplete step with a new run budget. I authorize sending selected files, context and repair logs to the configured models, running checks and review again.",
                   )}
                 </p>
-                <pre>{JSON.stringify(j.metadata.spec, null, 2)}</pre>
+                {!!j.metadata.safe_id &&
+                  !!j.metadata.verified &&
+                  j.metadata.verified < j.metadata.cursor && (
+                    <label>
+                      {t("Состояние для продолжения", "Resume from")}
+                      <select
+                        value={restoreVerified ? "verified" : "latest"}
+                        onChange={(e) => restore(e.target.value === "verified")}
+                      >
+                        <option value="latest">
+                          {t("Последняя копия", "Latest draft")} ·{" "}
+                          {j.metadata.cursor}
+                        </option>
+                        <option value="verified">
+                          {t(
+                            "Последняя проверенная точка",
+                            "Last passing checkpoint",
+                          )}{" "}
+                          · {j.metadata.verified}
+                        </option>
+                      </select>
+                      <small>
+                        {t(
+                          "Проверенная точка повторит следующие этапы в новой копии. Предыдущий черновик останется в истории.",
+                          "Restoring a checkpoint reruns later stages in a new copy. The previous draft stays in history.",
+                        )}
+                      </small>
+                    </label>
+                  )}
+                {restoreVerified && (
+                  <label>
+                    {t(
+                      "Уточнение для исполнителей этапа",
+                      "Clarification for workers at stage",
+                    )}{" "}
+                    {j.metadata.cursor}
+                    <textarea
+                      maxLength={1000}
+                      value={replayNote}
+                      onChange={(e) => setReplayNote(e.target.value)}
+                    />
+                    <small>
+                      {t(
+                        "При неизменном запросе кеш может вернуть ту же ошибку. Уточнение меняет запрос и может потребовать оплаты. Оба исполнителя параллельного этапа увидят текст.",
+                        "An unchanged request may replay the same cached error. A clarification changes the request and may cost money. Both workers in a parallel stage see this text.",
+                      )}
+                    </small>
+                  </label>
+                )}
+                <details>
+                  <summary>
+                    {t(
+                      "Параметры и доступ моделей",
+                      "Settings and model access",
+                    )}
+                  </summary>
+                  <pre>{JSON.stringify(j.metadata.spec, null, 2)}</pre>
+                </details>
                 <label>
                   {t("Бюджет повторного запуска, USD", "Restart budget, USD")}
                   <input

@@ -14,6 +14,8 @@ pub struct Choice {
     pub cached: bool,
     pub prior_ok: u32,
     pub prior_errors: u32,
+    #[serde(default)]
+    pub evidence_bonus: i32,
     pub score: i32,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -49,7 +51,7 @@ impl Plan {
     pub fn verify(&self, spec: &Spec, base: &str) -> Res<()> {
         if self.base != base
             || self.fingerprint != binding(spec)
-            || self.ordered().count() > 12
+            || self.ordered().count() > 60
             || self.groups.is_empty()
             || self
                 .groups
@@ -94,7 +96,7 @@ fn binding(spec: &Spec) -> String {
 }
 
 fn steps(spec: &Spec) -> Res<Vec<String>> {
-    if spec.task.trim().is_empty() || spec.task.len() > 16000 || spec.steps.len() > 20000 {
+    if spec.task.trim().is_empty() || spec.task.len() > 16000 || spec.steps.len() > 48000 {
         return Err("Проверьте задачу / Invalid task".into());
     }
     if spec.steps.trim().is_empty() {
@@ -107,8 +109,8 @@ fn steps(spec: &Spec) -> Res<Vec<String>> {
         .filter(|s| !s.is_empty())
         .map(|s| s.trim_start_matches('+').trim().to_owned())
         .collect();
-    if !(1..=12).contains(&out.len()) || out.iter().any(|s| s.is_empty() || s.len() > 8000) {
-        return Err("1–12 задач / steps".into());
+    if !(1..=60).contains(&out.len()) || out.iter().any(|s| s.is_empty() || s.len() > 8000) {
+        return Err("1–60 задач / steps".into());
     }
     Ok(out)
 }
@@ -240,7 +242,7 @@ fn price(s: &Step) -> u64 {
         .price
 }
 fn choose(steps: &mut [Step], available: u64, economy: bool) -> Res<u64> {
-    // Pareto frontier for up to twelve tasks. Preserve cheaper alternatives until all steps fit.
+    // Pareto frontier for up to sixty tasks. Preserve cheaper alternatives until all steps fit.
     let mut frontier = BTreeMap::from([(0u64, (0i32, Vec::<usize>::new()))]);
     for step in steps.iter() {
         let mut next = BTreeMap::new();
@@ -317,6 +319,7 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
     let index = context::refresh(e, &spec.project)?;
     let map = Map::build(e, &spec.project)?;
     let stats = history(e, &spec.project)?;
+    let evidence = memory::outcomes(e, &spec.project)?;
     let mut all = vec![];
     let mut touches = BTreeSet::new();
     for task in tasks {
@@ -353,7 +356,13 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
             };
             let (prior_ok, prior_errors) = stats.get(model).copied().unwrap_or_default();
             let history_bonus = (prior_ok as i32 * 2 - prior_errors as i32 * 7).clamp(-24, 12);
+            let (tested, failed) = evidence
+                .get(&(model.clone(), kind.into()))
+                .copied()
+                .unwrap_or_default();
+            let evidence_bonus = (tested * 5 - failed * 8).clamp(-25, 20);
             let score = preference(&spec.quality, kind, model)
+                + evidence_bonus
                 + history_bonus
                 + if cached { 200 } else { 0 };
             options.push(Choice {
@@ -362,6 +371,7 @@ pub fn propose(e: &Engine, spec: &Spec, models: &[String], local_model: &str) ->
                 cached,
                 prior_ok,
                 prior_errors,
+                evidence_bonus,
                 score,
             });
         }

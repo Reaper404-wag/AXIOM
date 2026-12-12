@@ -690,3 +690,68 @@ aside .scroll {
   color: #cdb6f8;
   font-size: 13px;
 }
+
+.experience,
+.cadence,
+.gate {
+  padding: 14px 16px;
+  border: 1px solid #373740;
+  border-radius: 12px;
+  background: #15161a;
+  margin: 12px 0;
+}
+.experience > .row,
+.cadence > .row,
+.gate > .row {
+  font-size: 13px;
+  gap: 8px;
+}
+.experience input[type="search"] {
+  width: 100%;
+  margin-top: 12px;
+}
+.record {
+  margin: 10px 0 0;
+  padding: 10px 0 3px;
+  border-top: 1px solid #35353e;
+}
+.record summary {
+  cursor: pointer;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.record summary small {
+  display: block;
+  margin: 4px 0 0 16px;
+}
+.record summary svg {
+  width: 12px;
+  height: 12px;
+  vertical-align: middle;
+  margin-right: 6px;
+  color: #cab6fc;
+}
+.gate progress {
+  width: 100%;
+  height: 6px;
+  accent-color: #b499fa;
+  margin: 10px 0;
+}
+.gateRow {
+  gap: 10px;
+  font-size: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid #303138;
+}
+.gateRow code,
+.gateRow small {
+  font-size: 11px;
+  color: #aba9b6;
+}
+.gate .pass {
+  color: #8ed4b4;
+}
+.gate .failed,
+.record .failed {
+  color: #f0a688;
+}

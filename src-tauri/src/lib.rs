@@ -5,6 +5,7 @@ pub mod cli;
 mod code_map;
 mod context;
 mod editor;
+mod memory;
 mod mission;
 mod providers;
 mod router;
@@ -72,6 +73,7 @@ struct Job {
     source: String,
 }
 struct Engine {
+    pause: std::sync::atomic::AtomicBool,
     dirty: std::sync::atomic::AtomicBool,
     terminal: Mutex<Option<editor::Terminal>>,
     control: Mutex<std::collections::BTreeMap<String, Vec<String>>>,
@@ -101,7 +103,9 @@ impl Engine {
  CREATE TABLE IF NOT EXISTS insights(id INTEGER PRIMARY KEY,project TEXT,body TEXT,source TEXT,global INTEGER,created INTEGER);
  CREATE TABLE IF NOT EXISTS reviews(hash TEXT PRIMARY KEY,answer TEXT);
  UPDATE jobs SET data=json_set(data,'$.stage','interrupted','$.error','Interrupted · Проверьте рабочую папку и расходы') WHERE json_extract(data,'$.stage') IN ('starting','codex','reviewing','applying','working','planning','verifying','integrating');").map_err(err)?;
+        memory::init(&db)?;
         Ok(Self {
+            pause: Default::default(),
             _guard: guard,
             dirty: Default::default(),
             terminal: Mutex::new(None),
@@ -135,29 +139,41 @@ impl Engine {
         serde_json::from_str(&raw).map_err(err)
     }
     fn save(&self, j: &Job, new: bool) -> Res<()> {
+        self.store_job(j, new, false)
+    }
+    fn store_job(&self, j: &Job, new: bool, milestone: bool) -> Res<()> {
         let raw = serde_json::to_string(j).map_err(err)?;
         let sql = if new {
             "INSERT INTO jobs(id,created,data) VALUES (?1,?2,?3)"
         } else {
             "UPDATE jobs SET data=?3 WHERE id=?1 AND created=?2"
         };
-        if self
-            .db
-            .lock()
-            .unwrap()
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction().map_err(err)?;
+        if tx
             .execute(sql, params![j.id, j.created, raw])
             .map_err(err)?
             != 1
         {
             return Err("Job not saved".into());
         }
-        Ok(())
+        if milestone {
+            tx.execute(
+                "INSERT OR REPLACE INTO milestones VALUES(?,?,?,?)",
+                params![j.id, j.project, raw, editor::digest(&raw)],
+            )
+            .map_err(err)?;
+        }
+        memory::record(&tx, j)?;
+        tx.commit().map_err(err)
     }
     fn acquire(&self, id: &str) -> Res<(Lease<'_>, watch::Receiver<bool>)> {
         let mut active = self.active.lock().unwrap();
         if active.is_some() {
             return Err("Уже идёт работа / Busy".into());
         }
+        self.pause
+            .store(false, std::sync::atomic::Ordering::Release);
         let (tx, rx) = watch::channel(false);
         *active = Some((id.to_owned(), tx));
         Ok((Lease(self), rx))
@@ -360,7 +376,12 @@ async fn start(state: State<'_, Engine>, request: Request) -> Res<String> {
         project = state.register(&dir)?;
     }
     state.memory(&project)?;
-    let package = context::package(&state, &project, &task, &skills, &excerpt, 5)?;
+    let mut package = context::package(&state, &project, &task, &skills, &excerpt, 5)?;
+    let history = memory::hints(&state, &project, &task)?;
+    if !history.is_empty() {
+        package.push('\n');
+        package.push_str(&history);
+    }
     let mut j = Job {
         id: id.clone(),
         context: package,
@@ -546,6 +567,9 @@ pub fn run() {
             context::index,
             context::lookup,
             context::skills,
+            memory::experience,
+            memory::update_experience,
+            mission::pause_at_check,
             context::insights,
             context::learn,
             context::forget,

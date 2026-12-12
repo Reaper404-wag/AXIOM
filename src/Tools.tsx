@@ -1,3 +1,4 @@
+import { Experience, Cadence } from "./Continuity";
 import { Routing } from "./Routing";
 import { Writer, initialLane, workerKeys, Lane } from "./Authors";
 import React, { useEffect, useState } from "react";
@@ -133,6 +134,7 @@ export function Tools(p: Props) {
     [quality, level] = usePref("quality", "balanced"),
     [reviewer, review] = useState(""),
     [cache, memo] = usePref("cache", "yes");
+  const [interval, cadence] = useState(0);
   const [planner, manage] = useState("Codex");
   const [members, team] = useState(["Claude"]),
     [consent, agree] = useState(false),
@@ -197,6 +199,7 @@ export function Tools(p: Props) {
     () => agree(false),
     [
       quality,
+      interval,
       goal,
       steps,
       reviewer,
@@ -218,6 +221,7 @@ export function Tools(p: Props) {
       authors: demo
         ? []
         : authors.map(({ model, files }) => ({ model, files })),
+      interval: demo ? 0 : interval,
       run_limit: demo ? 0 : capValue,
       id: crypto.randomUUID(),
       task: demo
@@ -489,7 +493,7 @@ export function Tools(p: Props) {
                   </details>
                 )}
                 <label>
-                  {t("Этапы · до 12 задач", "Steps · up to 12 tasks")}
+                  {t("Этапы · до 60 задач", "Steps · up to 60 tasks")}
                   <textarea
                     placeholder={t(
                       "Оставьте пустым для автоматического разбора или задайте по строке.\nРеализовать сервер\n+ Создать интерфейс параллельно\nСвязать клиент и API",
@@ -637,6 +641,7 @@ export function Tools(p: Props) {
                     </select>
                   </label>
                 </div>
+                <Cadence t={t} value={interval} set={cadence} check={check} />
                 <p>
                   {!steps.trim()
                     ? quality === "economy"
@@ -874,6 +879,7 @@ export function Tools(p: Props) {
             )}
             {tab === "context" && (
               <>
+                <Experience t={t} path={path} />
                 <p>
                   {t(
                     "Индекс хранит локальную копию исходных текстов. В подсказку Codex подставляются имена подходящих файлов и символов.",

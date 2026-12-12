@@ -160,6 +160,9 @@ pub fn sensitive(file: &str) -> bool {
     })
 }
 pub fn patch(dir: &Path, base: &str) -> Res<String> {
+    patch_limit(dir, base, 160_000)
+}
+pub fn patch_limit(dir: &Path, base: &str, limit: usize) -> Res<String> {
     if !root(dir) {
         return Err("Missing worktree".into());
     }
@@ -188,7 +191,7 @@ pub fn patch(dir: &Path, base: &str) -> Res<String> {
             "--",
         ],
     )?;
-    if diff.len() > 160_000
+    if diff.len() > limit
         || diff.lines().any(|l| {
             l.starts_with("Binary files ")
                 || l.starts_with("new file mode 120000")

@@ -1,3 +1,4 @@
+import { Checkpoints, type Gate } from "./Continuity";
 import { RouteView, type Route } from "./Routing";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -13,6 +14,8 @@ import {
 import { Rich, T } from "./Studio";
 
 export type Spec = {
+  id: string;
+  interval?: number;
   route?: Route;
   authors?: import("./Authors").Author[];
   run_limit?: number;
@@ -30,6 +33,9 @@ export type Spec = {
   retry: number;
 };
 export type Meta = {
+  verified?: number;
+  gates?: Gate[];
+  safe_id?: string;
   spec: Spec;
   events: string[];
   waves: string[][];
@@ -98,6 +104,9 @@ function AgentRow({
 }) {
   const [agent, set] = useState<Agent>(),
     [expanded, expand] = useState(false);
+  const polling =
+    active &&
+    (!agent || !["done", "error", "interrupted"].includes(agent.stage));
   useEffect(() => {
     let valid = true;
     const refresh = () =>
@@ -107,12 +116,12 @@ function AgentRow({
         })
         .catch(() => {});
     refresh();
-    const timer = active ? setInterval(refresh, 1800) : undefined;
+    const timer = polling ? setInterval(refresh, 1800) : undefined;
     return () => {
       valid = false;
       clearInterval(timer);
     };
-  }, [id, active]);
+  }, [id, polling]);
   if (!agent) return null;
   return (
     <div className="agent">
@@ -169,6 +178,7 @@ export function Board({
   board: Meta;
   active: boolean;
 }) {
+  const [all, expand] = useState(false);
   return (
     <section className="board">
       <div className="row">
@@ -195,6 +205,9 @@ export function Board({
             value={cost + held}
           />
         </div>
+      )}
+      {!board.spec.demo && board.gates && (
+        <Checkpoints t={t} active={active} board={board} />
       )}
       {board.spec.route && (
         <details>
@@ -229,7 +242,14 @@ export function Board({
           </span>
         </div>
       ))}
-      {board.agents.map((id) => (
+      {board.agents.length > 6 && (
+        <button onClick={() => expand(!all)}>
+          {all
+            ? t("Свернуть историю", "Collapse")
+            : t("Все исполнители", "All workers") + " · " + board.agents.length}
+        </button>
+      )}
+      {(all ? board.agents : board.agents.slice(-6)).map((id) => (
         <AgentRow
           demo={board.spec.demo}
           key={id}

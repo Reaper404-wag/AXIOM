@@ -1,3 +1,4 @@
+import { Cadence } from "./Continuity";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -18,6 +19,7 @@ type Choice = {
   price: number;
   cached: boolean;
   prior_ok: number;
+  evidence_bonus?: number;
   prior_errors: number;
   score: number;
 };
@@ -129,6 +131,12 @@ function Explanation({ item, t, path }: { item: Item; t: T; path?: string }) {
           <div key={c.model} className="row rank">
             {c.model === item.author.model ? <Check /> : <span />}
             {c.model}
+            {!!c.evidence_bonus && (
+              <small>
+                {t("опыт", "checks")} {c.evidence_bonus > 0 ? "+" : ""}
+                {c.evidence_bonus}
+              </small>
+            )}
             <div className="grow" />
             <code>
               {money(c.price)}  {c.prior_ok} / {c.prior_errors}  {c.score}
@@ -220,6 +228,7 @@ export function Routing({
     "Codex",
     ...models.filter((m) => keys[m]?.trim()),
   ]);
+  const [interval, cadence] = useState(0);
   const [policy, setPolicy] = useState("balanced"),
     [parallel, both] = useState(false),
     [cap, limit] = useState("0.50"),
@@ -242,6 +251,7 @@ export function Routing({
     check,
     cache,
     retry: 0,
+    interval,
     authors: [],
     reviewer,
     planner: "",
@@ -451,6 +461,7 @@ export function Routing({
           </select>
         </label>
       </div>
+      <Cadence t={t} value={interval} set={cadence} check={check} />
       <label className="consent">
         <input
           type="checkbox"

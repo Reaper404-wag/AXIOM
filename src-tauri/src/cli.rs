@@ -153,9 +153,9 @@ pub fn run() -> Res<()> {
             println!("{}", json!(j));
             return Ok(());
         }
-        "mission" | "demo" | "index" | "search" | "route" => {}
+        "mission" | "demo" | "index" | "search" | "route" | "experience" => {}
         _ => {
-            println!("AXIOM · {}\ndoctor | list | show ID | tui | demo | index DIR | search DIR WORDS | route DIR TASK | mission DIR TASK --run\nmission uses your Codex subscription in a trusted, clean Git repository. The CLI never applies a patch automatically.",env!("CARGO_PKG_VERSION"));
+            println!("AXIOM · {}\ndoctor | list | show ID | tui | demo | index DIR | search DIR WORDS | experience DIR [QUERY] | route DIR TASK | mission DIR TASK --run\nmission uses your Codex subscription in a trusted, clean Git repository. The CLI never applies a patch automatically.",env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
     }
@@ -184,6 +184,7 @@ pub fn run() -> Res<()> {
             let pool = ["Codex", "Claude", "Gemini", "DeepSeek"].map(String::from);
             println!("{}", json!(router::propose(&e, &spec, &pool, "")?));
         }
+        "experience" => println!("{}", memory::report(&e, &project, &args[2..].join(" "))?),
         "index" => println!("{}", context::refresh(&e, &project)?),
         "search" => println!(
             "{}",

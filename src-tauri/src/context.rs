@@ -252,7 +252,7 @@ pub fn skills(state: State<'_, Engine>, path: String) -> Res<Vec<Value>> {
 }
 pub fn notes(state: &Engine, path: &str) -> Res<Vec<Value>> {
     let db = state.db.lock().unwrap();
-    let mut q=db.prepare("SELECT id,body,source,global,created FROM insights WHERE project=? OR global=1 ORDER BY id DESC LIMIT 100").map_err(err)?;
+    let mut q=db.prepare("SELECT id,body,source,global,created FROM insights WHERE project=? OR global=1 ORDER BY id DESC LIMIT 1000").map_err(err)?;
     let rows=q.query_map([path],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"body":r.get::<_,String>(1)?,"source":r.get::<_,String>(2)?,"global":r.get::<_,bool>(3)?,"created":r.get::<_,i64>(4)?}))).map_err(err)?;
     rows.collect::<Result<_, _>>().map_err(err)
 }
@@ -315,18 +315,16 @@ pub fn package(
         .iter()
         .map(|n| {
             let s = n["body"].as_str().unwrap_or_default();
-            let lowered = s.to_lowercase();
-            let weight = task
-                .to_lowercase()
-                .split_whitespace()
-                .filter(|w| w.len() > 2 && lowered.contains(w))
-                .count();
+            let weight = memory::score(task, s);
             (weight, s)
         })
         .collect::<Vec<_>>();
     ranked.sort_by_key(|v| std::cmp::Reverse(v.0));
     for (_, note) in ranked.iter().filter(|(w, _)| *w > 0).take(3) {
-        sections.push(format!("Prior experience (verify): {note}"))
+        sections.push(format!(
+            "Prior experience (verify): {}",
+            note.chars().take(900).collect::<String>()
+        ))
     }
     if !selected.is_empty() {
         let available = skill_list(path)?;
