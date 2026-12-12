@@ -1,4 +1,4 @@
-import { Checkpoints, type Gate } from "./Continuity";
+import { Checkpoints, Decisions, type Decision, type Gate } from "./Continuity";
 import { RouteView, type Route } from "./Routing";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -41,6 +41,8 @@ export type Meta = {
   tree_bytes?: number;
   free_bytes?: number;
   gates?: Gate[];
+  decisions?: Decision[];
+  baseline_passed?: boolean;
   safe_id?: string;
   spec: Spec;
   events: string[];
@@ -249,6 +251,7 @@ export function Board({
       {!board.spec.demo && board.gates && (
         <Checkpoints t={t} active={active} board={board} />
       )}
+      {!board.spec.demo && <Decisions board={board} t={t} active={active} />}
       {board.spec.route && (
         <details>
           <summary>{t("Как выбрана команда", "Team selection")}</summary>

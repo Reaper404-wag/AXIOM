@@ -47,6 +47,12 @@ fn provider(name: &str) -> &str {
 }
 
 pub fn symptom(log: &str) -> &'static str {
+    if log.starts_with("AXIOM · No tests executed") {
+        return "empty_suite";
+    }
+    if log.starts_with("git diff --check · whitespace errors") {
+        return "format";
+    }
     let log = log.to_lowercase();
     for (tag, terms) in [
         (
@@ -57,26 +63,56 @@ pub fn symptom(log: &str) -> &'static str {
                 "unresolved import",
                 "no matching package",
                 "err_module_not_found",
+                "no module named",
+                "cannot find package",
+                "failed to resolve import",
+                "missing script:",
+            ][..],
+        ),
+        ("timeout", &["timed out", "timeout"][..]),
+        (
+            "permissions",
+            &[
+                "permission denied",
+                "access is denied",
+                "eacces",
+                "permissionerror",
             ][..],
         ),
         (
             "assertion",
-            &["assertionerror", "assertion failed", "assert.equal"][..],
+            &[
+                "assertionerror",
+                "assertion failed",
+                "assert.equal",
+                "err_assertion",
+                "assertion `left == right` failed",
+            ][..],
         ),
         (
             "types",
-            &["typeerror", "mismatched types", "error ts", "type mismatch"][..],
+            &[
+                "typeerror",
+                "mismatched types",
+                "error ts",
+                "type mismatch",
+                "error[e0308]",
+                "referenceerror",
+                "is not defined",
+                "nameerror",
+            ][..],
         ),
         (
             "syntax",
-            &["syntaxerror", "unexpected token", "unclosed delimiter"][..],
+            &[
+                "syntaxerror",
+                "unexpected token",
+                "unclosed delimiter",
+                "indentationerror",
+                "expected expression",
+            ][..],
         ),
         ("format", &["whitespace errors"][..]),
-        ("timeout", &["timed out", "timeout"][..]),
-        (
-            "permissions",
-            &["permission denied", "access is denied"][..],
-        ),
     ] {
         if terms.iter().any(|t| log.contains(t)) {
             return tag;

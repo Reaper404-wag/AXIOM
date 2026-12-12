@@ -28,6 +28,7 @@ type Entry = {
 type Report = { enabled: boolean; count: number; items: Entry[] };
 const tags: Record<string, string> = {
   dependencies: "зависимости",
+  empty_suite: "нет тестов",
   assertion: "проверка значения",
   types: "типы",
   syntax: "синтаксис",
@@ -353,6 +354,184 @@ export function Checkpoints({
           ))}
         </details>
       )}
+    </section>
+  );
+}
+
+export function RecoverySettings({
+  t,
+  baseline,
+  setBaseline,
+  retry,
+  setRetry,
+  check,
+}: {
+  t: T;
+  baseline: boolean;
+  setBaseline: (v: boolean) => void;
+  retry: string;
+  setRetry: (v: string) => void;
+  check: string;
+}) {
+  return (
+    <section className="cadence">
+      <div className="row">
+        <ShieldCheck />
+        <b>{t("При ошибке проверки", "Check failure policy")}</b>
+      </div>
+      {check !== "git" && (
+        <label className="consent">
+          <input
+            type="checkbox"
+            checked={baseline}
+            onChange={(e) => setBaseline(e.target.checked)}
+          />
+          {t(
+            "Запустить тесты до обращения к моделям",
+            "Run tests before contacting models",
+          )}
+        </label>
+      )}
+      {baseline && check !== "git" && (
+        <small>
+          {t(
+            "Если исходная версия не проходит тесты, работа остановится. Отключите для задач на исправление уже падающих тестов.",
+            "A failing baseline pauses the run. Disable when fixing existing failures.",
+          )}
+        </small>
+      )}
+      <label>
+        {t("Автоисправление", "Automatic repair")}
+        <select value={retry} onChange={(e) => setRetry(e.target.value)}>
+          <option value="0">{t("Остановить миссию", "Pause mission")}</option>
+          <option value="1">{t("Одна попытка", "One attempt")}</option>
+          <option value="2">
+            {t("До двух разных ошибок", "Up to two distinct failures")}
+          </option>
+        </select>
+      </label>
+      {retry !== "0" && (
+        <small>
+          {t(
+            "Автор изменения получит свой шаг, категорию ошибки, путь и номер строки, если он известен. AXIOM примет правку только этого файла. Журнал тестов в запрос не включается. Повторы расходуют лимит миссии.",
+            "The original worker gets its step, failure category, path and available line number. Only this file may change. Test output is excluded. Repairs use your mission budget.",
+          )}
+        </small>
+      )}
+    </section>
+  );
+}
+
+export type Decision = {
+  position: number;
+  symptom: string;
+  model: string;
+  path: string;
+  line?: number;
+  status: string;
+  cost: number;
+};
+export function Decisions({
+  board,
+  t,
+  active,
+}: {
+  board: Meta;
+  t: T;
+  active: boolean;
+}) {
+  const messages: Record<string, string> = {
+    passed: t("Исправление прошло проверку", "Repair passed"),
+    empty: t(
+      "Тесты не найдены. Проверьте команду и каталог проекта",
+      "No tests discovered. Check the command and project root",
+    ),
+    reverted: t(
+      "После исправления патч пуст. Проверьте результат",
+      "Repair left an empty patch. Inspect the result",
+    ),
+    failed: t("Проверка снова упала", "Check failed after repair"),
+    preparing: t("Проверяю доступ и лимит", "Checking scope and budget"),
+    working: t("Исправление в работе", "Repair in progress"),
+    rechecking: t("Проверяю исправление", "Checking repair"),
+    environment: t(
+      "Проверьте зависимости, время и права доступа",
+      "Check dependencies, time and permissions",
+    ),
+    ambiguous: t(
+      "Не удалось выбрать один изменённый файл",
+      "No unique changed source file",
+    ),
+    unknown: t(
+      "Ошибка не распознана. Откройте журнал",
+      "Unrecognized error. Inspect the log",
+    ),
+    baseline: t(
+      "Тесты падали до правок. Исполнители не запускались",
+      "Baseline failed before workers started",
+    ),
+    modified: t(
+      "Тесты изменили исходную копию",
+      "Baseline modified the checkout",
+    ),
+    unavailable: t(
+      "Проверьте команду и время выполнения",
+      "Check the command and execution time",
+    ),
+    budget: t(
+      "Недостаточно бюджета с учётом оставшихся шагов",
+      "Budget insufficient after remaining steps",
+    ),
+    disabled: t("Пауза без автоисправления", "Paused without automatic repair"),
+    limit: t("Лимит попыток исчерпан", "Repair limit reached"),
+    repeated: t(
+      "Та же ошибка в этом файле. Повтор остановлен",
+      "Same failure in this file. Retry stopped",
+    ),
+    blocked: t(
+      "Исправление не завершено. Проверьте журнал",
+      "Repair incomplete. Inspect the log",
+    ),
+  };
+  if (!board.baseline_passed && !board.decisions?.length) return null;
+  return (
+    <section className="gate">
+      <div className="row">
+        <ShieldCheck />
+        <b>{t("Решения оркестратора", "Orchestrator decisions")}</b>
+      </div>
+      {board.baseline_passed && (
+        <small>
+          ✓ {t("Тесты до изменений прошли", "Baseline tests passed")}
+        </small>
+      )}
+      {board.decisions?.map((d, i) => (
+        <div key={i} className="decision">
+          <small>
+            {d.position
+              ? t("Этап ", "Stage ") + d.position
+              : t("До старта", "Preflight")}{" "}
+            ·{" "}
+            {d.symptom === "baseline"
+              ? board.spec.check
+              : t(tags[d.symptom] || d.symptom, d.symptom)}{" "}
+            {d.model && " · " + d.model}
+            {d.cost > 0 && " · $" + (d.cost / 1e6).toFixed(6)}
+          </small>
+          <span>
+            {!active &&
+            ["working", "rechecking", "preparing"].includes(d.status)
+              ? t("Попытка прервана", "Attempt interrupted")
+              : messages[d.status] || d.status}
+          </span>
+          {d.path && (
+            <code>
+              {d.path}
+              {d.line ? ":" + d.line : ""}
+            </code>
+          )}
+        </div>
+      ))}
     </section>
   );
 }

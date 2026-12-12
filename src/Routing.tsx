@@ -1,4 +1,4 @@
-import { Cadence } from "./Continuity";
+import { Cadence, RecoverySettings } from "./Continuity";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -229,6 +229,8 @@ export function Routing({
     ...models.filter((m) => keys[m]?.trim()),
   ]);
   const [interval, cadence] = useState(0);
+  const [baseline, setBaseline] = useState(false);
+  const [retry, retries] = useState("0");
   const [policy, setPolicy] = useState("balanced"),
     [parallel, both] = useState(false),
     [cap, limit] = useState("0.50"),
@@ -250,7 +252,8 @@ export function Routing({
     reserve: p.reserve,
     check,
     cache,
-    retry: 0,
+    retry: +retry,
+    baseline: check !== "git" && baseline,
     interval,
     authors: [],
     reviewer,
@@ -465,6 +468,14 @@ export function Routing({
         </label>
       </div>
       <Cadence t={t} value={interval} set={cadence} check={check} />
+      <RecoverySettings
+        t={t}
+        baseline={baseline}
+        setBaseline={setBaseline}
+        retry={retry}
+        setRetry={retries}
+        check={check}
+      />
       <label className="consent">
         <input
           type="checkbox"
@@ -485,8 +496,8 @@ export function Routing({
           <RouteView t={t} path={path} plan={plan} />
           <p>
             {t(
-              "Резерв рассчитан по текущим файлам без ревью. Перед каждым этапом стоимость проверяется заново. При ошибке миссия остановится.",
-              "Estimate uses current files and excludes review. Each stage checks the budget again. Failures pause the mission.",
+              "Резерв рассчитан по текущим файлам без ревью и исправлений. Перед каждым запросом AXIOM сверяет бюджет.",
+              "Estimate uses current files and excludes review and repairs. AXIOM checks the budget before each request.",
             )}
           </p>
           {p.excerpt && (

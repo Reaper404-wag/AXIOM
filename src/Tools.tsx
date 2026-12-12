@@ -1,4 +1,4 @@
-import { Experience, Cadence } from "./Continuity";
+import { Experience, Cadence, RecoverySettings } from "./Continuity";
 import { Routing } from "./Routing";
 import { Writer, initialLane, workerKeys, Lane } from "./Authors";
 import React, { useEffect, useState } from "react";
@@ -135,6 +135,7 @@ export function Tools(p: Props) {
     [reviewer, review] = useState(""),
     [cache, memo] = usePref("cache", "yes");
   const [interval, cadence] = useState(0);
+  const [baseline, setBaseline] = useState(false);
   const [planner, manage] = useState("Codex");
   const [members, team] = useState(["Claude"]),
     [consent, agree] = useState(false),
@@ -207,6 +208,7 @@ export function Tools(p: Props) {
       parallel,
       minutes,
       check,
+      baseline,
       retry,
       lanes,
       cap,
@@ -233,7 +235,8 @@ export function Tools(p: Props) {
       minutes: +minutes,
       reserve: p.reserve,
       check,
-      retry: +retry,
+      baseline: !demo && check !== "git" && baseline,
+      retry: demo ? 0 : +retry,
       skills: demo ? [] : p.skills,
       excerpt: demo ? "" : p.excerpt,
       demo,
@@ -602,17 +605,6 @@ export function Tools(p: Props) {
                     />
                   </label>
                   <label>
-                    {t("Попытки исправления", "Repair attempts")}
-                    <select
-                      value={retry}
-                      onChange={(e) => retries(e.target.value)}
-                    >
-                      {[0, 1, 2].map((n) => (
-                        <option key={n}>{n}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
                     {t("Финальное ревью", "Final review")}
                     <select
                       value={reviewer}
@@ -645,6 +637,14 @@ export function Tools(p: Props) {
                   </label>
                 </div>
                 <Cadence t={t} value={interval} set={cadence} check={check} />
+                <RecoverySettings
+                  t={t}
+                  baseline={baseline}
+                  setBaseline={setBaseline}
+                  retry={retry}
+                  setRetry={retries}
+                  check={check}
+                />
                 <p>
                   {!steps.trim()
                     ? quality === "economy"
@@ -757,12 +757,6 @@ export function Tools(p: Props) {
                         "). Каждая модель получит свои файлы с изменениями предыдущих этапов. ",
                         "). Each receives its own files including previous edits. ",
                       )}
-                      {authors[0].model !== "Codex" &&
-                        retry !== "0" &&
-                        t(
-                          "При исправлении основной исполнитель получит конец журнала тестов. ",
-                          "The primary receives the end of the test log for repairs. ",
-                        )}
                     </span>
                   )}
                   {paidPlan &&

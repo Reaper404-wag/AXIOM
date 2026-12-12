@@ -593,7 +593,7 @@ function App() {
           <aside>
             <div className="brand">
               <Logo />
-              AXIOM <small>0.9</small>
+              AXIOM <small>0.10</small>
             </div>
             <button
               className="new"
@@ -1228,8 +1228,8 @@ function App() {
               <>
                 <p>
                   {t(
-                    "Лимит учитывает все запуски этой миссии. При продолжении незавершённые шаги повторятся. Разрешаю передать выбранным моделям их файлы и контекст, при исправлении — журнал проверки. Подтверждаю повторные проверки и ревью.",
-                    "The limit includes all runs of this mission. Restart incomplete steps. I authorize sending selected files, context and repair logs to the configured models, running checks and review again.",
+                    "Лимит учитывает все запуски этой миссии. При продолжении незавершённые шаги повторятся. Разрешаю передать выбранным моделям их файлы и контекст, при исправлении — категорию ошибки и расположение в файле. Подтверждаю повторные проверки и ревью.",
+                    "The limit includes all runs of this mission. Restart incomplete steps. I authorize sending selected files, context and repair diagnostics to the configured models, running checks and review again.",
                   )}
                 </p>
                 {resumeStats && resumeStats.id === j.id && (

@@ -755,3 +755,20 @@ aside .scroll {
 .record .failed {
   color: #f0a688;
 }
+
+.decision {
+  display: grid;
+  gap: 4px;
+  padding-block: 9px;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  font-size: 12px;
+}
+.decision + .decision {
+  border-top: 1px solid #8883;
+}
+.decision code {
+  font-size: 11px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

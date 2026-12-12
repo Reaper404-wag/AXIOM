@@ -46,6 +46,31 @@ pub fn git(dir: &Path, args: &[&str]) -> Res<String> {
             .map_err(|e| format!("Git · {e}"))?,
     )
 }
+pub fn format_check(dir: &Path) -> Res<(bool, String)> {
+    let out = command(dir)
+        .args(["diff", "--check", "HEAD"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok((true, "git diff --check · OK".into()));
+    }
+    if out.stdout.is_empty() {
+        return decode(out).map(|s| (false, s));
+    }
+    let details = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|s| !s.starts_with('+'))
+        .take(30)
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok((
+        false,
+        format!(
+            "git diff --check · whitespace errors\n{}",
+            details.chars().take(4000).collect::<String>()
+        ),
+    ))
+}
 pub fn ignored(dir: &Path, name: &str) -> Res<bool> {
     let out = command(dir)
         .args(["check-ignore", "--quiet", "--", name])
