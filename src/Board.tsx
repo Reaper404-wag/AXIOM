@@ -18,6 +18,7 @@ import {
 import { Rich, T } from "./Studio";
 
 export type Spec = {
+  road?: { id: string; index: number; count: number; deadline: number };
   id: string;
   interval?: number;
   route?: Route;
@@ -238,14 +239,25 @@ export function Board({
     <section className="board">
       <div className="row">
         <Network />
-        <b>{t("Команда", "Team")}</b>
+        <b>
+          {board.spec.road
+            ? t("Миссия", "Mission") +
+              " " +
+              (board.spec.road.index + 1) +
+              "/" +
+              board.spec.road.count
+            : t("Команда", "Team")}
+        </b>
         <div className="grow" />
         <small>
           {board.spec.check} · {board.attempts}/{board.spec.retry}{" "}
           {t("повторов", "retries")}
         </small>
         <Clock3 />
-        {board.spec.minutes} min
+        {board.spec.road
+          ? t("до ", "until ") +
+            new Date(board.spec.road.deadline).toLocaleTimeString()
+          : board.spec.minutes + " min"}
       </div>
       {!board.spec.demo && board.spec.run_limit != null && (
         <div className="runmeter">

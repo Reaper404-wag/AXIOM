@@ -951,3 +951,59 @@ aside .scroll {
 .acceptance textarea {
   min-height: 84px;
 }
+
+.road {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.road progress {
+  width: 100%;
+  height: 5px;
+  accent-color: var(--lav);
+}
+.road article {
+  border-left: 2px solid #444651;
+}
+.road article.passed {
+  border-color: #7ad1ac;
+}
+.road article.pending {
+  border-color: var(--lav);
+}
+.road article strong {
+  color: var(--lav);
+  font: 13px monospace;
+}
+.road article .row {
+  gap: 6px;
+}
+.road article input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+}
+.road article button {
+  padding: 6px;
+}
+.road textarea {
+  width: 100%;
+  min-height: 70px;
+}
+.road summary {
+  cursor: pointer;
+  color: #abacba;
+  margin-top: 8px;
+}
+.road li {
+  line-height: 1.75;
+  color: #ccced9;
+}
+.road > button {
+  justify-self: start;
+}
+.toolpanel .nav {
+  overflow-y: auto;
+}

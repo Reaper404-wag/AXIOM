@@ -1,3 +1,4 @@
+import { Roadmap } from "./Roadmap";
 import { ReviewConsent, ReviewSettings } from "./Teamwork";
 import { Experience, Cadence, RecoverySettings } from "./Continuity";
 import { Routing } from "./Routing";
@@ -109,6 +110,7 @@ export type Props = {
   source: string;
   applied: boolean;
   close: () => void;
+  inspect: (id: string) => void;
   submit: (id: string, fn: () => Promise<unknown>) => void;
   attach: (s: string) => void;
   plan?: string;
@@ -172,6 +174,7 @@ export function Tools(p: Props) {
   useEffect(refresh, [path]);
   const titles: Record<string, string> = {
     mission: t("Миссия", "Mission"),
+    road: t("Карта проекта", "Roadmap"),
     router: t("Автоподбор", "Auto team"),
     council: t("Совет", "Council"),
     context: t("Знания", "Knowledge"),
@@ -381,7 +384,9 @@ export function Tools(p: Props) {
                 agree(false);
               }}
             >
-              {v === "router" ? (
+              {v === "road" ? (
+                <GitBranch />
+              ) : v === "router" ? (
                 <Layers />
               ) : v === "mission" ? (
                 <Network />
@@ -413,6 +418,7 @@ export function Tools(p: Props) {
             </button>
           </div>
           <div className="scroll toolkit">
+            {tab === "road" && <Roadmap {...p} />}
             {tab === "router" && (
               <>
                 {input}

@@ -219,7 +219,9 @@ function App() {
   const input = useRef<HTMLTextAreaElement>(null);
   const treeSeq = useRef(0);
   const j = item?.job,
-    active = busy || data.active;
+    road = j?.metadata?.spec?.road,
+    intermediate = road && road.index + 1 < road.count,
+    active = data.active || busy;
   const stages: Record<string, string> = {
     planning: t("Планирование", "Planning"),
     working: t("Исполнение", "Working"),
@@ -312,7 +314,18 @@ function App() {
     sync()
       .then((d) => {
         if (d.active) open(d.active).catch(message);
-        else if (d.projects.length) project(d.projects[0].path);
+        else
+          return invoke<{ id: string; project: string } | null>(
+            "road_pending",
+          ).then((r) => {
+            if (r) {
+              project(r.project);
+              return perform("road:" + r.id, () =>
+                invoke("road_run", { id: r.id, auto: true, arm: false }),
+              );
+            }
+            if (d.projects.length) project(d.projects[0].path);
+          });
       })
       .catch(message);
   }, []);
@@ -353,8 +366,8 @@ function App() {
         const d = await invoke<Data>("snapshot");
         if (!valid) return;
         setData(d);
-        if (d.active && d.jobs.some((x) => x.id === active)) {
-          const v = await invoke<Item>("detail", { id: active });
+        if (d.active && d.jobs.some((x) => x.id === d.active)) {
+          const v = await invoke<Item>("detail", { id: d.active });
           if (valid) select(v);
         }
       } catch (e) {
@@ -382,9 +395,11 @@ function App() {
     show("");
     toggle(false);
     try {
-      await fn();
+      const result = await fn();
       attach("");
-      await open(id);
+      await open(
+        id.startsWith("road:") && typeof result === "string" ? result : id,
+      );
     } catch (e) {
       message(e);
     } finally {
@@ -599,7 +614,7 @@ function App() {
           <aside>
             <div className="brand">
               <Logo />
-              AXIOM <small>0.14</small>
+              AXIOM <small>0.15</small>
             </div>
             <button
               className="new"
@@ -617,6 +632,10 @@ function App() {
             <button disabled={!!active} onClick={() => panel("mission")}>
               <Network />
               {t("Миссия", "Mission")}
+            </button>
+            <button disabled={!!active} onClick={() => panel("road")}>
+              <GitBranch />
+              {t("Карта проекта", "Roadmap")}
             </button>
             <button disabled={!!active} onClick={() => panel("council")}>
               <Users />
@@ -912,7 +931,14 @@ function App() {
                   )}
                   {!active && (
                     <div className="row buttons">
-                      {j.mode === "mission" &&
+                      {road && (
+                        <button onClick={() => panel("road")}>
+                          <GitBranch />
+                          {t("Карта проекта", "Roadmap")}
+                        </button>
+                      )}
+                      {!road &&
+                        j.mode === "mission" &&
                         ["stopped", "paused", "interrupted"].includes(
                           j.stage,
                         ) &&
@@ -1015,7 +1041,8 @@ function App() {
                           )}
                         </button>
                       )}
-                      {j.stage === "ready" &&
+                      {!intermediate &&
+                        j.stage === "ready" &&
                         j.mode !== "demo" &&
                         !j.metadata?.spec.demo && (
                           <button
@@ -1026,16 +1053,17 @@ function App() {
                             {display.review}
                           </button>
                         )}
-                      {(j.stage === "reviewed" ||
-                        (j.stage === "ready" && j.mode !== "team")) && (
-                        <button
-                          className="primary"
-                          onClick={() => show("apply")}
-                        >
-                          <Check />
-                          {t("Применить патч", "Apply patch")}
-                        </button>
-                      )}
+                      {!intermediate &&
+                        (j.stage === "reviewed" ||
+                          (j.stage === "ready" && j.mode !== "team")) && (
+                          <button
+                            className="primary"
+                            onClick={() => show("apply")}
+                          >
+                            <Check />
+                            {t("Применить патч", "Apply patch")}
+                          </button>
+                        )}
                       {j.answer && j.mode !== "demo" && (
                         <button
                           onClick={() => {
@@ -1068,7 +1096,9 @@ function App() {
                   <div className="grow" />
                   <button
                     onClick={() =>
-                      invoke("stop", { id: active }).catch(message)
+                      invoke("stop", {
+                        id: busy.startsWith("road:") ? busy.slice(5) : active,
+                      }).catch(message)
                     }
                   >
                     <Square />
@@ -1178,6 +1208,10 @@ function App() {
           source={j?.id || ""}
           applied={j?.stage === "applied"}
           close={() => tools("")}
+          inspect={(id) => {
+            tools("");
+            open(id).catch(message);
+          }}
           submit={(id, fn) => {
             if (dirty) {
               tools("");

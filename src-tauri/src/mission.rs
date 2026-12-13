@@ -15,6 +15,8 @@ use std::time::Duration;
 #[derive(Default, Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Spec {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub road: Option<roadmap::Link>,
     pub task: String,
     pub steps: String,
     pub project: String,
@@ -121,7 +123,7 @@ impl Board {
         e.save(j, false)
     }
 }
-fn waves(s: &str, parallel: bool) -> Res<Vec<Vec<String>>> {
+pub(super) fn waves(s: &str, parallel: bool) -> Res<Vec<Vec<String>>> {
     let mut out: Vec<Vec<String>> = vec![];
     for l in s.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let text = l.trim_start_matches('+').trim();
@@ -972,6 +974,9 @@ pub fn pause_at_check(state: State<'_, Engine>, id: String, value: bool) -> Res<
     {
         return Err("Mission no longer active".into());
     }
+    if value {
+        roadmap::disarm(&state, &id)?;
+    }
     state
         .pause
         .store(value, std::sync::atomic::Ordering::Release);
@@ -1212,6 +1217,13 @@ async fn execute(
         b.cursor += 1;
         b.persist(e, j, "working")?;
     }
+    if b.spec
+        .road
+        .as_ref()
+        .is_some_and(|r| r.inherited == editor::digest(&j.diff))
+    {
+        return Err("Миссия не изменила патч / No progress in mission".into());
+    }
     acceptance::run(e, j, b, keys, &mut stop).await?;
     if !b.spec.reviewer.is_empty() && !b.spec.demo {
         peer::review(e, j, b, keys, &mut stop).await?;
@@ -1363,6 +1375,12 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
     let start = now();
     let dir = Path::new(&spec.project);
     let base = ws::clean(dir)?;
+    if let Some(link) = &spec.road {
+        roadmap::allowed(e, link)?;
+        if link.base != base || link.policy != roadmap::policy(e, &spec.project)? {
+            return Err("Карта устарела / Roadmap changed".into());
+        }
+    }
     if let Some(route) = &spec.route {
         route.verify(&spec, &base)?;
         if route.rules != decisions::rules(e, &spec.project)? {
@@ -1427,7 +1445,16 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
             prev
         };
         let old: Board = serde_json::from_value(prev.metadata.clone()).map_err(err)?;
-        if old.spec.authors != spec.authors
+        if old
+            .spec
+            .road
+            .as_ref()
+            .map(|r| (&r.id, r.index, &r.prior, &r.inherited))
+            != spec
+                .road
+                .as_ref()
+                .map(|r| (&r.id, r.index, &r.prior, &r.inherited))
+            || old.spec.authors != spec.authors
             || old.spec.demo != spec.demo
             || old.spec.retry != spec.retry
             || old.spec.baseline != spec.baseline
@@ -1525,6 +1552,21 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         j.answer = prev.answer;
         j.context = prev.context;
     } else {
+        if let Some(link) = spec.road.as_ref().filter(|l| l.index > 0) {
+            let previous = e.get(&link.prior)?;
+            let from = &previous.metadata["spec"]["road"];
+            if !roadmap::passed(&previous)
+                || previous.project != j.project
+                || previous.base != j.base
+                || from["id"] != link.id
+                || from["index"] != link.index - 1
+                || editor::digest(&previous.diff) != link.inherited
+            {
+                return Err("Не подтверждена предыдущая миссия / Invalid handoff".into());
+            }
+            j.diff = previous.diff;
+            b.log(format!("✓ {} · {}", link.index, link.prior));
+        }
         j.context = context::package(
             e,
             &spec.project,
@@ -1548,7 +1590,16 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
                 return Err("Восстановленный патч отличается / Restored patch differs".into());
             }
         }
-        let duration = Duration::from_secs(spec.minutes * 60);
+        let duration = if let Some(link) = &spec.road {
+            roadmap::allowed(e, link)?;
+            Duration::from_millis(
+                link.deadline
+                    .saturating_sub(now())
+                    .min(spec.minutes * 60000),
+            )
+        } else {
+            Duration::from_secs(spec.minutes * 60)
+        };
         tokio::time::timeout(duration, execute(e, &mut j, &mut b, &keys, stop))
             .await
             .map_err(|_| "Время вышло / Deadline reached")?
@@ -1590,6 +1641,9 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
 }
 #[tauri::command]
 pub async fn launch(state: State<'_, Engine>, spec: Spec, keys: Keys) -> Res<String> {
+    if spec.road.is_some() {
+        return Err("Use roadmap".into());
+    }
     begin(&state, spec, keys).await
 }
 #[tauri::command]

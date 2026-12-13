@@ -13,6 +13,7 @@ mod graph;
 mod memory;
 mod mission;
 mod providers;
+mod roadmap;
 mod router;
 mod workspace;
 
@@ -79,6 +80,8 @@ struct Job {
     source: String,
 }
 struct Engine {
+    startup: Mutex<Option<String>>,
+    road_lock: tokio::sync::Mutex<()>,
     pause: std::sync::atomic::AtomicBool,
     dirty: std::sync::atomic::AtomicBool,
     terminal: Mutex<Option<editor::Terminal>>,
@@ -113,6 +116,8 @@ impl Engine {
         memory::init(&db)?;
         decisions::init(&db)?;
         Ok(Self {
+            startup: Mutex::new(roadmap::init(&db)?),
+            road_lock: Default::default(),
             pause: Default::default(),
             _guard: guard,
             dirty: Default::default(),
@@ -431,9 +436,15 @@ async fn start(state: State<'_, Engine>, request: Request) -> Res<String> {
 }
 #[tauri::command]
 fn stop(state: State<'_, Engine>, id: String) -> Res<()> {
+    roadmap::halt(&state, &id)?;
     let active = state.active.lock().unwrap();
     if let Some((current, tx)) = active.as_ref() {
-        if *current == id {
+        if *current == id
+            || (id.len() == 64
+                && state
+                    .get(current)
+                    .is_ok_and(|j| j.metadata["spec"]["road"]["id"] == id))
+        {
             tx.send_replace(true);
         }
     }
@@ -451,6 +462,7 @@ async fn review(
     let (_lock, mut rx) = state.acquire(&id)?;
     let mut j = state.get(&id)?;
     if j.stage != "ready"
+        || roadmap::intermediate(&j)
         || j.applied
         || j.held > 0
         || !j.review.is_empty()
@@ -504,6 +516,7 @@ async fn apply(state: State<'_, Engine>, id: String) -> Res<()> {
     let mut j = state.get(&id)?;
     if !matches!(j.stage.as_str(), "ready" | "reviewed")
         || j.mode == "worker"
+        || roadmap::intermediate(&j)
         || j.applied
         || (j.mode == "team" && j.review.is_empty())
     {
@@ -570,6 +583,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            roadmap::road_save,roadmap::road_get,roadmap::road_pending,roadmap::road_run,
             editor_dirty,
             choose,
             snapshot,
