@@ -376,13 +376,24 @@ fn followup(b: &Board, p: &Policy, r: &Report) -> Option<(repair::Target, String
     if owners.iter().any(|o| o.model != owner.model) {
         return None;
     }
-    let step = b.route()?.groups.get(owner.wave)?.get(owner.slot)?;
-    if b.model(owner.wave, owner.slot)
-        .unwrap_or(&step.author.model)
-        != owner.model
-        || owner.model != "Codex" && !step.author.files.contains(path)
-    {
-        return None;
+    if let Some(link) = &b.spec.road {
+        // A final audit may refer to a file from an earlier mission.
+        // Only the current mission's confirmed author may retry it.
+        if owner.slot != 0
+            || b.model(owner.wave, 0).unwrap_or("Codex") != owner.model
+            || (owner.model != "Codex" && !link.files.contains(path))
+        {
+            return None;
+        }
+    } else {
+        let step = b.route()?.groups.get(owner.wave)?.get(owner.slot)?;
+        if b.model(owner.wave, owner.slot)
+            .unwrap_or(&step.author.model)
+            != owner.model
+            || owner.model != "Codex" && !step.author.files.contains(path)
+        {
+            return None;
+        }
     }
     let criteria = gaps
         .iter()
@@ -447,6 +458,18 @@ pub(super) async fn run(
         };
         if *stop.borrow() {
             return Err("Stopped".into());
+        }
+        if b.spec.road.is_some() && !report.invalid {
+            for gap in report.items.iter().filter(|r| r.status == "missing") {
+                if let Some(owner) = b
+                    .accept
+                    .owners
+                    .get(&gap.path)
+                    .and_then(|owners| owners.last())
+                {
+                    b.mark_gap(e, owner.wave)?;
+                }
+            }
         }
         if report.passed() || b.accept.manual == report.key {
             b.accept.pending.clear();

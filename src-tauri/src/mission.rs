@@ -655,7 +655,11 @@ async fn batch(
         };
         a.job.stage = "working".into();
         if let Work::Scoped { ticket, .. } = &a.task {
-            if let Some(pick) = b.picks.last_mut() {
+            if let Some(pick) = b
+                .picks
+                .last_mut()
+                .filter(|_| !target.is_some_and(|t| t.symptom == "acceptance"))
+            {
                 pick.cache_key = ticket.cache_key();
             }
             total += ticket.price;
@@ -1256,7 +1260,9 @@ fn validate_team(spec: &Spec, keys: &Keys, rules: &[decisions::Rule]) -> Res<()>
     let mut required = vec![];
     if let Some(p) = &spec.acceptance {
         p.validate()?;
-        if spec.route.is_none() {
+        if spec.route.is_none()
+            && !(p.model == "Codex" && spec.road.as_ref().is_some_and(|r| r.index + 1 == r.count))
+        {
             return Err("Приёмка требует автоподбор / Choose team before acceptance".into());
         }
         if !matches!(p.model.as_str(), "Codex" | "Local") {
@@ -1428,7 +1434,11 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         work: work.to_string_lossy().to_string(),
         ..Default::default()
     };
-    let totals = if let Some(link) = spec.road.as_ref().filter(|l| l.team.is_some()) {
+    let totals = if let Some(link) = spec
+        .road
+        .as_ref()
+        .filter(|l| l.team.is_some() || spec.acceptance.is_some())
+    {
         roadmap::totals(e, &link.id)?
     } else if spec.origin.is_empty() {
         continuation::Totals::default()

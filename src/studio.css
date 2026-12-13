@@ -1059,3 +1059,40 @@ aside .scroll {
 .board .director {
   margin: 12px 0;
 }
+
+.road article.architect {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  border-left-color: var(--lav);
+  background: #1e1e28;
+}
+.architect > .row {
+  flex-wrap: wrap;
+}
+.architect > .row > svg {
+  color: var(--lav);
+}
+.architect > input {
+  width: 100%;
+  padding: 9px 10px;
+}
+.architect p,
+.architect ol {
+  margin: 0;
+  line-height: 1.55;
+}
+.architect .warning {
+  font-size: 13px;
+}
+.road .prereqs label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.road .prereqs input {
+  flex: none;
+  width: auto;
+  margin: 0;
+}

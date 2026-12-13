@@ -131,6 +131,11 @@ pub async fn codex(
         let mut cmd = std::process::Command::new("python");
         let scenario = if job.mode == "worker" && job.task.starts_with("Overlap fixture ") {
             "overlap"
+        } else if job.mode == "worker"
+            && (job.task.starts_with("Architect fixture")
+                || job.task.starts_with("Revisit only price.js"))
+        {
+            "architect"
         } else {
             "normal"
         };

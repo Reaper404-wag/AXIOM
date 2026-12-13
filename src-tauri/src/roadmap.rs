@@ -1,6 +1,8 @@
 //! A project has one current roadmap. Mission jobs are the durable cursor:
 //! a crash after a passing gate must never enqueue the same work again.
 use super::*;
+#[path = "architect.rs"]
+pub mod architect;
 use mission::{
     director::{History, Round, Team},
     Keys,
@@ -9,6 +11,8 @@ use rusqlite::OptionalExtension;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Phase {
+    #[serde(default)]
+    after: Vec<usize>,
     #[serde(default)]
     files: String,
     title: String,
@@ -26,6 +30,8 @@ impl Phase {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Plan {
+    #[serde(default)]
+    design: Option<architect::Design>,
     #[serde(default)]
     team: Option<Team>,
     goal: String,
@@ -62,7 +68,7 @@ pub struct Link {
 }
 impl Plan {
     fn validate(&self) -> Res<()> {
-        if !(2..=12).contains(&self.phases.len())
+        if !(1..=12).contains(&self.phases.len())
             || self.goal.trim().is_empty()
             || self.goal.len() > 4000
             || !(1..=480).contains(&self.minutes)
@@ -77,8 +83,25 @@ impl Plan {
         if let Some(team) = &self.team {
             team.validate()?;
         }
+        if let Some(d) = &self.design {
+            d.acceptance().validate()?;
+            if d.summary.len() > 4000 || d.summary.trim().is_empty() {
+                return Err("Invalid design summary".into());
+            }
+        }
         let mut count = 0;
-        for phase in &self.phases {
+        for (i, phase) in self.phases.iter().enumerate() {
+            let mut seen = std::collections::BTreeSet::new();
+            if phase
+                .after
+                .iter()
+                .any(|id| *id == 0 || *id > i || !seen.insert(*id))
+            {
+                return Err(
+                    "Миссия должна идти после своих зависимостей / Invalid prerequisite order"
+                        .into(),
+                );
+            }
             if phase.title.trim().is_empty() || phase.title.len() > 300 || phase.steps.len() > 48000
             {
                 return Err("Проверьте название и шаги / Invalid mission".into());
@@ -106,7 +129,8 @@ impl Plan {
     }
 }
 pub fn init(db: &Connection) -> Res<Option<String>> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS roads(id TEXT PRIMARY KEY,project TEXT UNIQUE NOT NULL,data TEXT NOT NULL, armed INTEGER NOT NULL DEFAULT 0, halted INTEGER NOT NULL DEFAULT 0);
+    db.execute_batch("CREATE TABLE IF NOT EXISTS designs(project TEXT PRIMARY KEY, binding TEXT NOT NULL,data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS roads(id TEXT PRIMARY KEY,project TEXT UNIQUE NOT NULL,data TEXT NOT NULL, armed INTEGER NOT NULL DEFAULT 0, halted INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS job_road ON jobs(json_extract(data,'$.metadata.spec.road.id')) WHERE json_extract(data,'$.mode')='mission';").map_err(err)?;
     db.query_row(
         "SELECT id FROM roads WHERE armed=1 AND halted=0 LIMIT 1",
@@ -124,24 +148,45 @@ fn load(e: &Engine, id: &str) -> Res<Road> {
             .map_err(err)?;
     serde_json::from_str(&s).map_err(err)
 }
-fn keep(e: &Engine, project: String, plan: Plan, previous: String) -> Res<Road> {
-    let _guard = e.road_lock.try_lock().map_err(|_| "Busy")?;
-    e.memory(&project)?;
-    plan.validate()?;
-    if plan.team.is_some() {
-        let rules = decisions::rules(e, &project)?;
+fn check_files(e: &Engine, project: &str, plan: &Plan) -> Res<()> {
+    if let Some(d) = &plan.design {
+        d.check(&ws::clean(Path::new(project))?, &policy(e, project)?)?;
+    }
+    if plan.team.is_some() || plan.design.is_some() {
+        let rules = decisions::rules(e, project)?;
         for phase in &plan.phases {
             let files = phase.scope();
             if files.is_empty() {
                 continue;
             }
+            let mut unique = std::collections::BTreeSet::new();
             for name in &files {
-                decisions::allow(&rules, name)?
+                author::validate(name)?;
+                decisions::allow(&rules, name)?;
+                if files.len() > 8 || !unique.insert(name.to_lowercase()) {
+                    return Err("Проверьте список файлов / Invalid file list".into());
+                }
             }
-            let dir = Path::new(&project);
-            author::check_tracking(dir, &author::load(dir, &files)?)?;
+            // For Codex these paths are planning hints, including files in
+            // directories yet to be created. Scoped models must be able to
+            // load the exact authorized context before the plan is saved.
+            if plan
+                .team
+                .as_ref()
+                .is_some_and(|t| t.models.iter().any(|m| m != "Codex"))
+            {
+                let dir = Path::new(project);
+                author::check_tracking(dir, &author::load(dir, &files)?)?;
+            }
         }
     }
+    Ok(())
+}
+fn keep(e: &Engine, project: String, plan: Plan, previous: String) -> Res<Road> {
+    let _guard = e.road_lock.try_lock().map_err(|_| "Busy")?;
+    e.memory(&project)?;
+    plan.validate()?;
+    check_files(e, &project, &plan)?;
     let id = editor::digest(format!("{project}:{}:{previous}:{}", now(), json!(plan)));
     let road = Road {
         id,
@@ -173,10 +218,11 @@ struct Record {
     stage: String,
     error: String,
     verified: usize,
+    pending: String,
 }
 fn progress(e: &Engine, id: &str) -> Res<Vec<Record>> {
     let db = e.db.lock().unwrap();
-    let mut stmt=db.prepare("SELECT id,json_extract(data,'$.metadata.spec.road.index'),json_extract(data,'$.stage'),json_extract(data,'$.error'),json_extract(data,'$.metadata.verified') FROM jobs WHERE json_extract(data,'$.mode')='mission' AND json_extract(data,'$.metadata.spec.road.id')=? ORDER BY rowid").map_err(err)?;
+    let mut stmt=db.prepare("SELECT id,json_extract(data,'$.metadata.spec.road.index'),json_extract(data,'$.stage'),json_extract(data,'$.error'),json_extract(data,'$.metadata.verified'),coalesce(json_extract(data,'$.metadata.accept.pending'),'') FROM jobs WHERE json_extract(data,'$.mode')='mission' AND json_extract(data,'$.metadata.spec.road.id')=? ORDER BY rowid").map_err(err)?;
     let rows = stmt
         .query_map([id], |r| {
             Ok(Record {
@@ -185,6 +231,7 @@ fn progress(e: &Engine, id: &str) -> Res<Vec<Record>> {
                 stage: r.get(2)?,
                 error: r.get(3)?,
                 verified: r.get(4)?,
+                pending: r.get(5)?,
             })
         })
         .map_err(err)?;
@@ -193,9 +240,9 @@ fn progress(e: &Engine, id: &str) -> Res<Vec<Record>> {
 // All attempts share one cap. Only parents own reservations and charges.
 pub(super) fn totals(e: &Engine, id: &str) -> Res<continuation::Totals> {
     e.db.lock().unwrap().query_row(
-       "SELECT coalesce(sum(json_extract(data,'$.cost')),0),coalesce(sum(json_extract(data,'$.held')),0),count(*)
+       "SELECT coalesce(sum(json_extract(data,'$.cost')),0),coalesce(sum(json_extract(data,'$.held')),0),count(*),coalesce(sum(json_extract(data,'$.metadata.accept.local_count')),0)
         FROM jobs WHERE json_extract(data,'$.mode')='mission' AND json_extract(data,'$.metadata.spec.road.id')=?",
-       [id],|r|Ok(continuation::Totals{spent:r.get(0)?,held:r.get(1)?,launches:r.get(2)?,..Default::default()})).map_err(err)
+       [id],|r|Ok(continuation::Totals{spent:r.get(0)?,held:r.get(1)?,launches:r.get(2)?,followups:r.get(3)?,..Default::default()})).map_err(err)
 }
 #[tauri::command]
 pub fn road_get(state: State<'_, Engine>, project: String) -> Res<Value> {
@@ -268,6 +315,9 @@ impl Road {
         self.plan.validate()?;
         let base = ws::clean(Path::new(&self.project))?;
         let policy = policy(e, &self.project)?;
+        if let Some(d) = &self.plan.design {
+            d.check(&base, &policy)?;
+        }
         if self.base.is_empty() && !auto {
             self.base = base;
             self.policy = policy;
@@ -364,6 +414,7 @@ impl Road {
             id,
             origin,
             task: decisions::goal(&goal, &decisions::rules(e, &self.project)?),
+            acceptance: self.final_policy(index),
             road: Some(link),
             project: self.project.clone(),
             steps: phase.steps.clone(),
@@ -383,20 +434,36 @@ impl Road {
             ..Default::default()
         }))
     }
+    fn final_policy(&self, index: usize) -> Option<mission::acceptance::Policy> {
+        self.plan
+            .design
+            .as_ref()
+            .filter(|_| index + 1 == self.plan.phases.len())
+            .map(|d| d.acceptance())
+    }
     fn goal(&self, index: usize) -> String {
-        format!(
+        let mut goal = format!(
             "{}\n\n{}/{} · {}",
             self.plan.goal,
             index + 1,
             self.plan.phases.len(),
             self.plan.phases[index].title
-        )
+        );
+        if let Some(d) = &self.plan.design {
+            if index + 1 < self.plan.phases.len() {
+                goal = d.acceptance().describe(&goal);
+            }
+            goal.push_str("\nDesign context (not additional tasks): ");
+            goal.push_str(&d.summary);
+        }
+        goal
     }
     async fn execute(
         &self,
         e: &Engine,
         auto: bool,
         mut restart: Option<String>,
+        mut confirm: Option<String>,
         keys: &Keys,
         budget: u64,
     ) -> Res<String> {
@@ -407,6 +474,17 @@ impl Road {
                     .map(|r| r.id)
                     .ok_or("Missing mission".into());
             };
+            if let Some(key) = confirm.take() {
+                if auto
+                    || restart.is_some()
+                    || spec.origin.is_empty()
+                    || key.len() != 64
+                    || spec.acceptance.is_none()
+                {
+                    return Err("Invalid acceptance confirmation".into());
+                }
+                spec.accept_confirm = key;
+            }
             if let Some(expected) = restart.take() {
                 if auto || expected.is_empty() || spec.origin != expected {
                     return Err("Проверьте выбранную миссию / Invalid restart target".into());
@@ -427,12 +505,25 @@ impl Road {
 async fn run(e: &Engine, id: &str, auto: bool, arm: bool, restart: Option<String>) -> Res<String> {
     launch(e, id, auto, arm, restart, &Keys::new(), 0).await
 }
+#[cfg(test)]
 async fn launch(
     e: &Engine,
     id: &str,
     auto: bool,
     arm: bool,
     restart: Option<String>,
+    keys: &Keys,
+    budget: u64,
+) -> Res<String> {
+    launch_inner(e, id, auto, arm, restart, None, keys, budget).await
+}
+async fn launch_inner(
+    e: &Engine,
+    id: &str,
+    auto: bool,
+    arm: bool,
+    restart: Option<String>,
+    confirm: Option<String>,
     keys: &Keys,
     budget: u64,
 ) -> Res<String> {
@@ -449,7 +540,7 @@ async fn launch(
             team.check_keys(keys)?;
         }
         road.prepare(e, auto, arm)?;
-        road.execute(e, auto, restart, keys, budget).await
+        road.execute(e, auto, restart, confirm, keys, budget).await
     }
     .await;
     halt(e, id)?;
@@ -462,15 +553,17 @@ pub async fn road_run(
     auto: bool,
     arm: bool,
     restart: Option<String>,
+    confirm: Option<String>,
     keys: Option<Keys>,
     budget: Option<u64>,
 ) -> Res<String> {
-    launch(
+    launch_inner(
         &state,
         &id,
         auto,
         arm,
         restart,
+        confirm,
         &keys.unwrap_or_default(),
         budget.unwrap_or(0),
     )
@@ -486,6 +579,7 @@ fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {
     team.check_keys(keys)?;
     let dir = Path::new(&road.project);
     ws::clean(dir)?;
+    check_files(e, &road.project, &road.plan)?;
     let history = History::load(e, &road.project)?;
     let rules = decisions::rules(e, &road.project)?;
     let mut available = budget.saturating_sub(advisors::used(e)?).min(team.cap);
@@ -501,7 +595,10 @@ fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {
         .sum::<usize>();
     for (index, phase) in road.plan.phases.iter().enumerate() {
         let files = phase.scope();
-        let goal = decisions::goal(&road.goal(index), &rules);
+        let mut goal = decisions::goal(&road.goal(index), &rules);
+        if let Some(p) = road.final_policy(index) {
+            goal = p.describe(&goal)
+        }
         for (wave, group) in mission::waves(&phase.steps, false)?.iter().enumerate() {
             let allow_cache = !full && !files.iter().any(|name| touched.contains(name));
             let pick = Round {
@@ -547,15 +644,18 @@ mod tests {
         let e = Engine::open(tmp.path().join("db")).unwrap();
         let path = e.register(&dir).unwrap();
         let plan = Plan {
+            design: None,
             team: None,
             goal: "Preserve prior edits".into(),
             phases: vec![
                 Phase {
+                    after: vec![],
                     files: String::new(),
                     title: "First".into(),
                     steps: "Overlap fixture A price.js".into(),
                 },
                 Phase {
+                    after: vec![],
                     files: String::new(),
                     title: "Second".into(),
                     steps: "Overlap fixture B notes.md".into(),

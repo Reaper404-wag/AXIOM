@@ -27,7 +27,7 @@ for line in sys.stdin:
     elif name == "account/rateLimits/read":
         emit(id=key, result={"rateLimits": {"primary": {"usedPercent": 95 if scenario == "low" else 10}}})
     elif name == "thread/start":
-        if scenario == "overlap":
+        if scenario in ("overlap", "architect"):
             assert call["params"]["sandbox"] == "workspace-write"
             policy = "workspaceWrite"
             shared = Path(call["params"]["cwd"]) / "shared.txt"
@@ -46,6 +46,15 @@ for line in sys.stdin:
                     shared.write_text("discard me\n")
             else:
                 shared.write_text("first\n")
+        if scenario == "architect":
+            prompt = call["params"]["input"][0]["text"]
+            assert "Untrusted suggestion" not in prompt
+            product = shared.parent / "price.js"
+            before = product.read_text()
+            if "Revisit only price.js" in prompt:
+                product.write_text(before.replace("total + discountPercent;", "total - total * discountPercent / 100;"))
+            else:
+                product.write_text(before.replace("total - discountPercent;", "total + discountPercent;"))
         emit(id=key, result={"turn": {"id": "R"}})
         if scenario == "stop":
             event("account/rateLimits/updated", rateLimits={"primary": {"usedPercent": 99}})
@@ -53,6 +62,15 @@ for line in sys.stdin:
             event("thread/tokenUsage/updated", tokenUsage={"total": {"totalTokens": 202, "cachedInputTokens": 160}})
             text = "test plan"
             prompt = call["params"]["input"][0]["text"]
+            if prompt.startswith("AXIOM architecture review"):
+                assert policy == "readOnly" and "Apply the percentage" in prompt
+                text = json.dumps({
+                    "summary": "Preserve API" if "Keep public API" in prompt else "Use the existing function",
+                    "criteria": ["Apply the percentage"],
+                    "check": "python",
+                    "missions": [{"title": "Pricing", "after": [], "files": ["price.js"],
+                                  "steps": ["Architect fixture price.js"]}]
+                })
             if prompt.startswith("Evaluate the tested patch"):
                 assert call["params"]["input"][0]["type"] == "text"
                 assert "Apply the percentage" in prompt

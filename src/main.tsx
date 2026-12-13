@@ -95,13 +95,13 @@ type Item = { job: Job; packet: string; estimate: number };
 const blank = { projects: [], jobs: [], active: null, cost: 0, held: 0 };
 const leaf = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
 const usd = (x: number) => "$" + (x / 1e6).toFixed(x % 10000 ? 4 : 2);
-const modes = ["ask", "plan", "build", "team"] as const;
+const modes = ["architect", "ask", "plan", "build", "team"] as const;
 const names = {
   ask: "Ask",
   mission: "Mission",
   worker: "Codex",
   council: "Council",
-  plan: "Architect",
+  plan: "Plan",
   build: "Build",
   team: "Team",
   demo: "Demo",
@@ -131,7 +131,7 @@ function App() {
   const [data, setData] = useState<Data>(blank),
     [path, setPath] = useState(""),
     [item, select] = useState<Item>(),
-    [mode, chooseMode] = useState<Mode>("plan");
+    [mode, chooseMode] = useState<Mode | "architect">("architect");
   const [draft, write] = useState(""),
     [modal, show] = useState(""),
     [menu, toggle] = useState(false),
@@ -242,7 +242,17 @@ function App() {
     stopped: t("Остановлено", "Stopped"),
     applying: t("Применение", "Applying"),
   };
+  const modeName = (m: Mode | "architect") =>
+    m === "architect"
+      ? t("ИИ-архитектор", "AI architect")
+      : m === "plan"
+        ? t("Текстовый план", "Text plan")
+        : names[m];
   const labels = {
+    architect: t(
+      "От цели к миссиям и проверке результата",
+      "From a goal to missions and final assessment",
+    ),
     ask: t("Вопрос по коду без изменений", "Ask about the code, read only"),
     plan: t(
       "Разобрать задачу и предложить план",
@@ -335,7 +345,7 @@ function App() {
         tools("");
         return;
       }
-      if (studio) return;
+      if (studio || toolbox) return;
       if (e.ctrlKey && e.key.toLowerCase() === "e") {
         e.preventDefault();
         ide();
@@ -508,6 +518,12 @@ function App() {
       </button>
     </>
   );
+  function sendTask() {
+    if (!draft.trim()) return;
+    if (!path) return show("project");
+    if (mode === "architect") return panel("architect");
+    show("trust");
+  }
   const composer = (
     <div className="composer">
       {(skillSet.length > 0 || excerpt) && (
@@ -535,7 +551,7 @@ function App() {
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            if (draft.trim()) show(path ? "trust" : "project");
+            sendTask();
           }
         }}
         placeholder={t(
@@ -551,7 +567,7 @@ function App() {
         <div className="mode">
           <button onClick={() => toggle(!menu)} className="pickmode">
             <Workflow />
-            {names[mode]} <ChevronDown size={12} />
+            {modeName(mode)} <ChevronDown size={12} />
           </button>
           {menu && (
             <div className="menu">
@@ -564,7 +580,7 @@ function App() {
                   }}
                 >
                   <div>
-                    <b>{names[m]}</b>
+                    <b>{modeName(m)}</b>
                     <small>{labels[m]}</small>
                   </div>
                   {m === mode && <Check />}
@@ -582,7 +598,7 @@ function App() {
           className="send"
           title={t("Отправить", "Send")}
           disabled={!draft.trim()}
-          onClick={() => show(path ? "trust" : "project")}
+          onClick={sendTask}
         >
           <ArrowUp size={19} />
         </button>
@@ -614,7 +630,7 @@ function App() {
           <aside>
             <div className="brand">
               <Logo />
-              AXIOM <small>0.16</small>
+              AXIOM <small>0.17</small>
             </div>
             <button
               className="new"
@@ -1772,7 +1788,11 @@ function App() {
                   <button
                     className="primary"
                     onClick={() =>
-                      modal !== "trust" ? start("build", true) : start(mode)
+                      modal !== "trust"
+                        ? start("build", true)
+                        : mode === "architect"
+                          ? sendTask()
+                          : start(mode)
                     }
                   >
                     <Play />

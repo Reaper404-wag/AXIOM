@@ -117,7 +117,10 @@ export type Props = {
 };
 export function Tools(p: Props) {
   const { t, path, keys, change, close, submit } = p;
-  const [tab, go] = useState(p.initial),
+  const [roadOpened, visitRoad] = useState(
+    ["road", "architect"].includes(p.initial),
+  );
+  const [tab, go] = useState(p.initial === "architect" ? "road" : p.initial),
     [goal, set] = useState(p.goal),
     [steps, split] = useState(() =>
       p.initial === "router" && p.plan
@@ -380,6 +383,7 @@ export function Tools(p: Props) {
               disabled={busy}
               onClick={() => {
                 fail("");
+                if (v === "road") visitRoad(true);
                 go(v);
                 agree(false);
               }}
@@ -418,7 +422,11 @@ export function Tools(p: Props) {
             </button>
           </div>
           <div className="scroll toolkit">
-            {tab === "road" && <Roadmap {...p} />}
+            {roadOpened && (
+              <div hidden={tab !== "road"}>
+                <Roadmap key={p.path} {...p} />
+              </div>
+            )}
             {tab === "router" && (
               <>
                 {input}

@@ -200,6 +200,7 @@ export function Choices({
     failed: t("ошибка тестов", "tests failed"),
     format: t("формат в порядке", "format OK"),
     invalid: t("ошибка формата", "format failed"),
+    gap: t("пробел при приёмке", "acceptance gap"),
     unrated: t("без оценки", "unrated"),
     unchanged: t("без изменений", "unchanged"),
     pending: t("нет проверки", "unchecked"),

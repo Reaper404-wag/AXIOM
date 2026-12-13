@@ -277,6 +277,25 @@ impl Board {
         self.picks.push(pick);
         Ok(())
     }
+    // A passing test run is weak evidence when the agreed outcome is missing.
+    // Do not reward it or replay that exact edit. Do not assign a test failure
+    // either: the reviewer can be mistaken.
+    pub(super) fn mark_gap(&mut self, e: &Engine, wave: usize) -> Res<()> {
+        for pick in self
+            .picks
+            .iter_mut()
+            .filter(|p| p.wave == wave && matches!(p.verdict.as_str(), "passed" | "format"))
+        {
+            pick.verdict = "gap".into();
+            if let Some(key) = &pick.cache_key {
+                e.db.lock()
+                    .unwrap()
+                    .execute("DELETE FROM reviews WHERE hash=?", [key])
+                    .map_err(err)?;
+            }
+        }
+        Ok(())
+    }
     pub(super) fn record_gate(
         &mut self,
         e: &Engine,
