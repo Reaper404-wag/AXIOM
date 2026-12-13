@@ -1,15 +1,33 @@
 //! A project has one current roadmap. Mission jobs are the durable cursor:
 //! a crash after a passing gate must never enqueue the same work again.
 use super::*;
+use mission::{
+    director::{History, Round, Team},
+    Keys,
+};
 use rusqlite::OptionalExtension;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Phase {
+    #[serde(default)]
+    files: String,
     title: String,
     steps: String,
 }
+impl Phase {
+    fn scope(&self) -> Vec<String> {
+        self.files
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Plan {
+    #[serde(default)]
+    team: Option<Team>,
     goal: String,
     phases: Vec<Phase>,
     check: String,
@@ -27,6 +45,12 @@ pub struct Road {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Link {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<Team>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub future: usize,
     pub id: String,
     pub index: usize,
     pub count: usize,
@@ -50,11 +74,28 @@ impl Plan {
         {
             return Err("Проверьте цель, лимиты и число миссий / Invalid roadmap".into());
         }
+        if let Some(team) = &self.team {
+            team.validate()?;
+        }
         let mut count = 0;
         for phase in &self.phases {
             if phase.title.trim().is_empty() || phase.title.len() > 300 || phase.steps.len() > 48000
             {
                 return Err("Проверьте название и шаги / Invalid mission".into());
+            }
+            if phase.files.len() > 2048 {
+                return Err("File list too long".into());
+            }
+            if let Some(team) = &self.team {
+                let files = phase.scope();
+                if files.len() > 8
+                    || (files.is_empty() && !team.models.iter().any(|m| m == "Codex"))
+                {
+                    return Err("Для каждой миссии выберите до 8 файлов или разрешите Codex / Missing file scope".into());
+                }
+                for name in &files {
+                    author::validate(name)?;
+                }
             }
             count += mission::waves(&phase.steps, false)?.len();
         }
@@ -87,6 +128,20 @@ fn keep(e: &Engine, project: String, plan: Plan, previous: String) -> Res<Road> 
     let _guard = e.road_lock.try_lock().map_err(|_| "Busy")?;
     e.memory(&project)?;
     plan.validate()?;
+    if plan.team.is_some() {
+        let rules = decisions::rules(e, &project)?;
+        for phase in &plan.phases {
+            let files = phase.scope();
+            if files.is_empty() {
+                continue;
+            }
+            for name in &files {
+                decisions::allow(&rules, name)?
+            }
+            let dir = Path::new(&project);
+            author::check_tracking(dir, &author::load(dir, &files)?)?;
+        }
+    }
     let id = editor::digest(format!("{project}:{}:{previous}:{}", now(), json!(plan)));
     let road = Road {
         id,
@@ -135,6 +190,13 @@ fn progress(e: &Engine, id: &str) -> Res<Vec<Record>> {
         .map_err(err)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(err)
 }
+// All attempts share one cap. Only parents own reservations and charges.
+pub(super) fn totals(e: &Engine, id: &str) -> Res<continuation::Totals> {
+    e.db.lock().unwrap().query_row(
+       "SELECT coalesce(sum(json_extract(data,'$.cost')),0),coalesce(sum(json_extract(data,'$.held')),0),count(*)
+        FROM jobs WHERE json_extract(data,'$.mode')='mission' AND json_extract(data,'$.metadata.spec.road.id')=?",
+       [id],|r|Ok(continuation::Totals{spent:r.get(0)?,held:r.get(1)?,launches:r.get(2)?,..Default::default()})).map_err(err)
+}
 #[tauri::command]
 pub fn road_get(state: State<'_, Engine>, project: String) -> Res<Value> {
     let id: Option<String> = state
@@ -147,7 +209,7 @@ pub fn road_get(state: State<'_, Engine>, project: String) -> Res<Value> {
         .optional()
         .map_err(err)?;
     let Some(id) = id else { return Ok(Value::Null) };
-    Ok(json!({"road":load(&state,&id)?,"jobs":progress(&state,&id)?}))
+    Ok(json!({"road":load(&state,&id)?,"jobs":progress(&state,&id)?,"totals":totals(&state,&id)?}))
 }
 #[tauri::command]
 pub fn road_pending(state: State<'_, Engine>) -> Res<Value> {
@@ -270,7 +332,22 @@ impl Road {
                 origin = j.id;
             }
         }
+        let phase = &self.plan.phases[index];
+        let team = self.plan.team.clone();
         let link = Link {
+            future: self
+                .plan
+                .phases
+                .iter()
+                .skip(index + 1)
+                .map(|p| p.steps.lines().filter(|s| !s.trim().is_empty()).count())
+                .sum(),
+            files: if team.is_some() {
+                phase.scope()
+            } else {
+                vec![]
+            },
+            team: team.clone(),
             id: self.id.clone(),
             index,
             count: self.plan.phases.len(),
@@ -281,14 +358,7 @@ impl Road {
             inherited,
         };
         allowed(e, &link)?;
-        let phase = &self.plan.phases[index];
-        let goal = format!(
-            "{}\n\n{}/{} · {}",
-            self.plan.goal,
-            index + 1,
-            link.count,
-            phase.title
-        );
+        let goal = self.goal(index);
         let id = editor::digest(format!("{}-{}", self.id, history.len()))[..36].to_string();
         Ok(Some(mission::Spec {
             id,
@@ -297,17 +367,39 @@ impl Road {
             road: Some(link),
             project: self.project.clone(),
             steps: phase.steps.clone(),
-            quality: "economy".into(),
+            quality: team
+                .as_ref()
+                .map(|t| t.quality.clone())
+                .unwrap_or("economy".into()),
+            cache: team.is_some(),
+            baseline: team.is_some() && self.plan.check != "git",
+            retry: team.as_ref().is_some_and(|t| t.repair) as u8,
             check: self.plan.check.clone(),
             minutes: self.plan.minutes,
             reserve: self.plan.reserve,
             interval: 1,
             compact: true,
-            run_limit: Some(0),
+            run_limit: Some(team.as_ref().map_or(0, |t| t.cap)),
             ..Default::default()
         }))
     }
-    async fn execute(&self, e: &Engine, auto: bool, mut restart: Option<String>) -> Res<String> {
+    fn goal(&self, index: usize) -> String {
+        format!(
+            "{}\n\n{}/{} · {}",
+            self.plan.goal,
+            index + 1,
+            self.plan.phases.len(),
+            self.plan.phases[index].title
+        )
+    }
+    async fn execute(
+        &self,
+        e: &Engine,
+        auto: bool,
+        mut restart: Option<String>,
+        keys: &Keys,
+        budget: u64,
+    ) -> Res<String> {
         loop {
             let Some(mut spec) = self.next(e, auto)? else {
                 return progress(e, &self.id)?
@@ -322,7 +414,8 @@ impl Road {
                 // Start with the previous verified mission, keeping all attempts in history.
                 spec.origin.clear();
             }
-            let id = mission::begin(e, spec, Default::default()).await?;
+            spec.budget = budget;
+            let id = mission::begin(e, spec, keys.clone()).await?;
             let j = e.get(&id)?;
             if !passed(&j) || !intermediate(&j) {
                 return Ok(id);
@@ -330,12 +423,33 @@ impl Road {
         }
     }
 }
+#[cfg(test)]
 async fn run(e: &Engine, id: &str, auto: bool, arm: bool, restart: Option<String>) -> Res<String> {
+    launch(e, id, auto, arm, restart, &Keys::new(), 0).await
+}
+async fn launch(
+    e: &Engine,
+    id: &str,
+    auto: bool,
+    arm: bool,
+    restart: Option<String>,
+    keys: &Keys,
+    budget: u64,
+) -> Res<String> {
     let _guard = e.road_lock.try_lock().map_err(|_| "Busy")?;
     let mut road = load(e, id)?;
     let result = async {
+        if let Some(team) = &road.plan.team {
+            if arm || auto {
+                return Err("Команду запускают вручную / Team requires an unlocked session".into());
+            }
+            if budget > 1_000_000_000 {
+                return Err("Invalid API cap".into());
+            }
+            team.check_keys(keys)?;
+        }
         road.prepare(e, auto, arm)?;
-        road.execute(e, auto, restart).await
+        road.execute(e, auto, restart, keys, budget).await
     }
     .await;
     halt(e, id)?;
@@ -348,8 +462,79 @@ pub async fn road_run(
     auto: bool,
     arm: bool,
     restart: Option<String>,
+    keys: Option<Keys>,
+    budget: Option<u64>,
 ) -> Res<String> {
-    run(&state, &id, auto, arm, restart).await
+    launch(
+        &state,
+        &id,
+        auto,
+        arm,
+        restart,
+        &keys.unwrap_or_default(),
+        budget.unwrap_or(0),
+    )
+    .await
+}
+
+fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {
+    if !road.base.is_empty() {
+        return Err("План уже запущен / Already started".into());
+    }
+    let team = road.plan.team.as_ref().ok_or("Select team")?;
+    team.validate()?;
+    team.check_keys(keys)?;
+    let dir = Path::new(&road.project);
+    ws::clean(dir)?;
+    let history = History::load(e, &road.project)?;
+    let rules = decisions::rules(e, &road.project)?;
+    let mut available = budget.saturating_sub(advisors::used(e)?).min(team.cap);
+    let initial = available;
+    let mut picks = vec![];
+    let mut touched = std::collections::BTreeSet::new();
+    let mut full = false;
+    let mut remaining = road
+        .plan
+        .phases
+        .iter()
+        .map(|p| p.steps.lines().filter(|s| !s.trim().is_empty()).count())
+        .sum::<usize>();
+    for (index, phase) in road.plan.phases.iter().enumerate() {
+        let files = phase.scope();
+        let goal = decisions::goal(&road.goal(index), &rules);
+        for (wave, group) in mission::waves(&phase.steps, false)?.iter().enumerate() {
+            let allow_cache = !full && !files.iter().any(|name| touched.contains(name));
+            let pick = Round {
+                project: &road.project,
+                dir,
+                goal: &goal,
+                team,
+                files: &files,
+                available,
+                keys,
+                history: &history,
+                repair_from: None,
+                allow_cache,
+                remaining,
+            }
+            .rank(e, wave, &group[0])?;
+            full |= pick.model == "Codex";
+            touched.extend(files.iter().cloned());
+            available = available.saturating_sub(pick.price);
+            remaining = remaining.saturating_sub(1);
+            picks.push(json!({"index":index,"pick":pick}));
+        }
+    }
+    Ok(json!({"assignments":picks,"estimate":initial-available,"available":initial}))
+}
+#[tauri::command]
+pub async fn road_preview(
+    state: State<'_, Engine>,
+    id: String,
+    keys: Keys,
+    budget: u64,
+) -> Res<Value> {
+    preview(&state, &load(&state, &id)?, &keys, budget)
 }
 
 #[cfg(test)]
@@ -362,13 +547,16 @@ mod tests {
         let e = Engine::open(tmp.path().join("db")).unwrap();
         let path = e.register(&dir).unwrap();
         let plan = Plan {
+            team: None,
             goal: "Preserve prior edits".into(),
             phases: vec![
                 Phase {
+                    files: String::new(),
                     title: "First".into(),
                     steps: "Overlap fixture A price.js".into(),
                 },
                 Phase {
+                    files: String::new(),
                     title: "Second".into(),
                     steps: "Overlap fixture B notes.md".into(),
                 },
@@ -539,5 +727,150 @@ mod tests {
         assert!(p.validate().is_err());
         p.phases[0].steps = "+".into();
         assert!(p.validate().is_err());
+    }
+
+    fn coordinated(e: &Engine, mut r: Road) -> Road {
+        r.plan.team = Some(Team {
+            models: vec!["Claude".into(), "Gemini".into()],
+            quality: "balanced".into(),
+            cap: 250000,
+            repair: true,
+        });
+        r.plan.phases[0].steps = "Fix price.js".into();
+        r.plan.phases[0].files = "price.js".into();
+        r.plan.phases[1].steps = "Document in README style in example.md".into();
+        r.plan.phases[1].files = "example.md".into();
+        keep(e, r.project, r.plan, r.id).unwrap()
+    }
+    fn offline() -> Keys {
+        Keys::from([
+            ("Claude".into(), "fixture-key".into()),
+            ("Gemini".into(), "fixture-key".into()),
+        ])
+    }
+
+    #[tokio::test]
+    async fn director_links_two_providers_accounts_and_replays_without_keys_on_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, r) = setup(&tmp);
+        let r = coordinated(&e, r);
+        let quote = preview(&e, &r, &offline(), 250000).unwrap();
+        assert_eq!(quote["assignments"][0]["pick"]["model"], "Claude");
+        assert_eq!(quote["assignments"][1]["pick"]["model"], "Gemini");
+        assert!(quote["estimate"].as_u64().unwrap() > 0);
+        assert!(progress(&e, &r.id).unwrap().is_empty());
+        let (a, t1) = mission::tests::fixture(false);
+        let (b, t2) = mission::tests::fixture(true);
+        let keys = Keys::from([("Claude".into(), a), ("Gemini".into(), b)]);
+        let id = launch(&e, &r.id, false, false, None, &keys, 250000)
+            .await
+            .unwrap();
+        let j = e.get(&id).unwrap();
+        assert!(passed(&j), "{}", j.error);
+        assert!(j.diff.contains("discountPercent / 100") && j.diff.contains("example.md"));
+        t1.join().unwrap();
+        t2.join().unwrap();
+        let total = totals(&e, &r.id).unwrap();
+        assert_eq!(total.launches, 2);
+        assert_eq!(total.spent, advisors::used(&e).unwrap());
+        assert_eq!(
+            total.spent,
+            j.cost + j.metadata["prior_cost"].as_u64().unwrap()
+        );
+        assert!(j.cost > 0);
+        assert_eq!(j.metadata["picks"][0]["verdict"], "format");
+        assert_eq!(j.metadata["picks"][0]["model"], "Gemini");
+        let copy = keep(&e, r.project, r.plan, r.id).unwrap();
+        let replay = launch(&e, &copy.id, false, false, None, &offline(), 0)
+            .await
+            .unwrap();
+        let result = e.get(&replay).unwrap();
+        assert!(passed(&result), "{}", result.error);
+        assert_eq!(result.diff, j.diff);
+        assert_eq!(totals(&e, &copy.id).unwrap().spent, 0);
+        assert_eq!(result.metadata["picks"][0]["cached"], true);
+        assert!(!json!(result).to_string().contains("fixture-key"));
+        assert!(!json!(load(&e, &copy.id).unwrap())
+            .to_string()
+            .contains("fixture-key"));
+    }
+    #[tokio::test]
+    async fn team_preflight_rejects_broadening_bad_keys_and_automatic_spend() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, r) = setup(&tmp);
+        let mut r = coordinated(&e, r);
+        assert!(run(&e, &r.id, false, false, None).await.is_err());
+        assert!(launch(&e, &r.id, false, true, None, &offline(), 250000)
+            .await
+            .is_err());
+        assert!(launch(&e, &r.id, true, false, None, &offline(), 250000)
+            .await
+            .is_err());
+        assert!(progress(&e, &r.id).unwrap().is_empty());
+        assert!(preview(&e, &r, &offline(), 0).is_err());
+        r.plan.phases[0].files.clear();
+        assert!(r.plan.validate().is_err());
+        r.plan.phases[0].files = ".env".into();
+        assert!(r.plan.validate().is_err());
+        let id = launch(&e, &r.id, false, false, None, &offline(), 0)
+            .await
+            .unwrap();
+        let j = e.get(&id).unwrap();
+        assert_eq!(j.stage, "paused");
+        assert_eq!(j.metadata["agents"], json!([]));
+        assert_eq!(j.held, 0);
+    }
+    #[tokio::test]
+    async fn team_cap_includes_sunk_cost_even_when_restarting_mission() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, r) = setup(&tmp);
+        let r = coordinated(&e, r);
+        let first = launch(&e, &r.id, false, false, None, &offline(), 0)
+            .await
+            .unwrap();
+        let mut j = e.get(&first).unwrap();
+        j.cost = 250000;
+        e.save(&j, false).unwrap();
+        let id = launch(&e, &r.id, false, false, Some(first), &offline(), 1_000_000)
+            .await
+            .unwrap();
+        let j = e.get(&id).unwrap();
+        assert_eq!(j.metadata["prior_cost"], 250000);
+        assert_eq!(j.metadata["agents"], json!([]));
+        assert_eq!(j.stage, "paused");
+        assert_eq!(totals(&e, &r.id).unwrap().spent, 250000);
+    }
+    #[tokio::test]
+    async fn failure_hands_one_scoped_repair_to_another_model_then_checks_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, mut r) = setup(&tmp);
+        mission::tests::price_suite(Path::new(&r.project), false);
+        r.plan.check = "python".into();
+        let mut r = coordinated(&e, r);
+        r.prepare(&e, false, false).unwrap();
+        let mut spec = r.next(&e, false).unwrap().unwrap();
+        spec.budget = 0;
+        mission::tests::cache_director_repair(&e, &spec);
+        let id = mission::begin(&e, spec, offline()).await.unwrap();
+        let j = e.get(&id).unwrap();
+        assert!(passed(&j), "{} {}", j.error, j.metadata["decisions"]);
+        assert_eq!(j.metadata["picks"][0]["model"], "Claude");
+        assert_eq!(j.metadata["picks"][0]["verdict"], "failed");
+        assert_eq!(j.metadata["picks"][1]["model"], "Gemini");
+        assert_eq!(j.metadata["picks"][1]["repair"], true);
+        assert_eq!(j.metadata["picks"][1]["verdict"], "passed");
+        assert_eq!(j.metadata["attempts"], 1);
+        let db = e.db.lock().unwrap();
+        for (i, count) in [(0, 0), (1, 1)] {
+            let key = j.metadata["picks"][i]["cache_key"].as_str().unwrap();
+            let n: i64 = db
+                .query_row("SELECT count(*) FROM reviews WHERE hash=?", [key], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(n, count);
+        }
+        assert_eq!(j.cost, 0);
+        assert_eq!(j.metadata["gates"].as_array().unwrap().len(), 2);
     }
 }

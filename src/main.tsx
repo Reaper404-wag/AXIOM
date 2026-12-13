@@ -614,7 +614,7 @@ function App() {
           <aside>
             <div className="brand">
               <Logo />
-              AXIOM <small>0.15</small>
+              AXIOM <small>0.16</small>
             </div>
             <button
               className="new"

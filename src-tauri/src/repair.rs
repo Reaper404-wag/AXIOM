@@ -168,6 +168,9 @@ pub(super) fn diagnose(b: &Board, j: &Job, symptom: &str) -> Result<Target, &'st
         } else {
             b.spec.authors.get(owner.slot).cloned().unwrap_or_default()
         };
+        if let Some(link) = b.spec.road.as_ref().filter(|l| l.team.is_some()) {
+            assigned.files = link.files.clone();
+        }
         if let Some(live) = b.model(owner.wave, owner.slot) {
             assigned.model = live.to_owned()
         }

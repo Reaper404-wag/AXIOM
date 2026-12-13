@@ -1,3 +1,4 @@
+import { Choices, type PickInfo } from "./Director";
 import { AcceptancePanel, type Policy, type Progress } from "./Acceptance";
 import { PlanChanges } from "./Decisions";
 import { TaskGraph } from "./Architecture";
@@ -44,6 +45,7 @@ export type Spec = {
   retry: number;
 };
 export type Meta = {
+  picks?: PickInfo[];
   adjusted?: Route;
   accept?: Progress;
   splits?: {
@@ -259,6 +261,12 @@ export function Board({
             new Date(board.spec.road.deadline).toLocaleTimeString()
           : board.spec.minutes + " min"}
       </div>
+      {!!board.picks?.length && (
+        <div className="director">
+          <b>{t("Решения оркестратора", "Orchestrator decisions")}</b>
+          <Choices items={board.picks.map((pick) => ({ pick }))} t={t} />
+        </div>
+      )}
       {!board.spec.demo && board.spec.run_limit != null && (
         <div className="runmeter">
           <small>
@@ -338,7 +346,9 @@ export function Board({
           <span>
             {group.map((step, k) => (
               <div key={k}>
-                {board.spec.route ? (
+                {board.spec.road && board.live?.[i]?.[k] ? (
+                  <strong>{board.live[i][k]} · </strong>
+                ) : board.spec.route ? (
                   <strong>
                     {board.live?.[i]?.[k] ??
                       (board.adjusted ?? board.spec.route).groups[i]?.[k]

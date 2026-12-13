@@ -14,7 +14,7 @@ pub fn init(db: &Connection) -> Res<()> {
     ").map_err(err)
 }
 
-fn enabled(db: &Connection, path: &str) -> Res<bool> {
+pub(crate) fn enabled(db: &Connection, path: &str) -> Res<bool> {
     db.query_row(
         "SELECT COALESCE((SELECT enabled FROM learning WHERE project=?),1)",
         [path],
@@ -26,6 +26,7 @@ fn enabled(db: &Connection, path: &str) -> Res<bool> {
 #[derive(Default, Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Evidence {
+    directed: bool,
     job: String,
     change: String,
     updated: u64,
@@ -162,6 +163,7 @@ pub fn record(db: &Connection, j: &Job) -> Res<()> {
         }
     }
     let evidence = Evidence {
+        directed: j.metadata["spec"]["road"]["team"].is_object(),
         job: j.id.clone(),
         change: editor::digest(format!("{}:{}", j.base, j.diff)),
         updated: now(),
@@ -297,7 +299,8 @@ pub fn outcomes(e: &Engine, path: &str) -> Res<BTreeMap<(String, String), (i32, 
         for x in entries(&db, path)?
             .into_iter()
             .filter(|x| {
-                x.check != "git"
+                !x.directed
+                    && x.check != "git"
                     && x.models.len() == 1
                     && (x.outcome == "applied" || x.outcome == "failed")
             })

@@ -583,7 +583,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            roadmap::road_save,roadmap::road_get,roadmap::road_pending,roadmap::road_run,
+            roadmap::road_preview,roadmap::road_save,roadmap::road_get,roadmap::road_pending,roadmap::road_run,
             editor_dirty,
             choose,
             snapshot,

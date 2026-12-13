@@ -1007,3 +1007,55 @@ aside .scroll {
 .toolpanel .nav {
   overflow-y: auto;
 }
+
+.director {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.director .pool {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.director .pool label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.director .pool input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--lav);
+}
+.director > .row > svg,
+.choices summary b {
+  color: var(--lav);
+}
+.choices details {
+  background: #1b1c22;
+  border-radius: 8px;
+  margin: 5px 0;
+  padding: 8px 11px;
+  font-size: 12px;
+}
+.choices details > summary {
+  color: #ebebf3;
+  margin: 0;
+  cursor: pointer;
+}
+.choices .row,
+.choices small {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  color: #b8bac8;
+}
+.choices .warning {
+  color: #ffb59e;
+}
+.board .director {
+  margin: 12px 0;
+}

@@ -1,3 +1,10 @@
+import {
+  DirectorSettings,
+  Choices,
+  usd,
+  type Team,
+  type Forecast,
+} from "./Director";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -12,8 +19,9 @@ import {
 } from "lucide-react";
 import type { Props } from "./Tools";
 
-type Phase = { title: string; steps: string };
+type Phase = { title: string; steps: string; files?: string };
 type Plan = {
+  team?: Team | null;
   goal: string;
   phases: Phase[];
   minutes: number;
@@ -34,15 +42,30 @@ type Run = {
   verified: number;
   error: string;
 };
-type Snapshot = { road: Road; jobs: Run[] };
+type Snapshot = {
+  totals?: { spent: number; held: number };
+  road: Road;
+  jobs: Run[];
+};
 const fresh = (): Phase => ({ title: "", steps: "" });
 const lines = (s: string) => s.split("\n").filter((x) => x.trim()).length;
 const complete = (job?: Run) =>
   !!job && ["ready", "reviewed", "applied", "reverted"].includes(job.stage);
 
-export function Roadmap({ path, t, goal, reserve, submit, inspect }: Props) {
+export function Roadmap({
+  path,
+  t,
+  goal,
+  reserve,
+  submit,
+  inspect,
+  keys,
+  budget,
+  files,
+}: Props) {
   const [data, setData] = useState<Snapshot | null>(),
     [busy, wait] = useState(false),
+    [forecast, predict] = useState<Forecast>(),
     [error, fail] = useState(""),
     [plan, edit] = useState<Plan>({
       goal,
@@ -83,9 +106,37 @@ export function Roadmap({ path, t, goal, reserve, submit, inspect }: Props) {
     count = plan.phases.reduce((n, p) => n + lines(p.steps), 0),
     latest = (i: number) => jobs.filter((j) => j.index === i).at(-1),
     done = plan.phases.filter((_, i) => complete(latest(i))).length,
-    finished = done === plan.phases.length;
+    finished = done === plan.phases.length,
+    team = plan.team,
+    missing =
+      !!team &&
+      (!team.models.length ||
+        team.models.some((m) => m !== "Codex" && !keys[m]?.trim())),
+    access = {
+      keys: Object.fromEntries(
+        (team?.models || [])
+          .filter((m) => m !== "Codex")
+          .map((m) => [m, keys[m] || ""]),
+      ),
+      budget: Math.floor(+budget * 1e6),
+    };
+  async function preview() {
+    wait(true);
+    fail("");
+    predict(undefined);
+    try {
+      predict(
+        await invoke<Forecast>("road_preview", { id: road?.id, ...access }),
+      );
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      wait(false);
+    }
+  }
   function change(p: Partial<Plan>) {
     edit({ ...plan, ...p });
+    predict(undefined);
     consent(false);
     setRetry(false);
     setArm(false);
@@ -153,6 +204,16 @@ export function Roadmap({ path, t, goal, reserve, submit, inspect }: Props) {
           />
         </label>
       )}
+      <DirectorSettings
+        t={t}
+        team={team}
+        keys={keys}
+        change={(team) => change({ team })}
+        locked={frozen}
+        busy={busy}
+        spent={data?.totals?.spent || 0}
+        held={data?.totals?.held || 0}
+      />
       {!frozen && (
         <small>
           {t(
@@ -247,6 +308,51 @@ export function Roadmap({ path, t, goal, reserve, submit, inspect }: Props) {
                 )}
               />
             )}
+            {team &&
+              (frozen ? (
+                <small>
+                  {p.files?.trim()?.split("\n").join(" · ") || "Codex"}
+                </small>
+              ) : (
+                <>
+                  <label>
+                    {t(
+                      "Файлы для API и Ollama · до 8, по одному пути в строке",
+                      "API and Ollama files · up to 8, one path per line",
+                    )}
+                    <textarea
+                      disabled={busy}
+                      value={p.files || ""}
+                      placeholder="src/price.ts"
+                      onChange={(e) => update(i, { files: e.target.value })}
+                    />
+                  </label>
+                  {!!files.length && (
+                    <select
+                      aria-label={t("Добавить файл", "Add file")}
+                      disabled={busy || lines(p.files || "") >= 8}
+                      value=""
+                      onChange={(e) => {
+                        if (e.target.value)
+                          update(i, {
+                            files: [p.files?.trim(), e.target.value]
+                              .filter(Boolean)
+                              .join("\n"),
+                          });
+                      }}
+                    >
+                      <option value="">
+                        {t("＋ Выбрать из проекта", "＋ Choose project file")}
+                      </option>
+                      {files
+                        .filter((name) => !p.files?.split("\n").includes(name))
+                        .map((name) => (
+                          <option key={name}>{name}</option>
+                        ))}
+                    </select>
+                  )}
+                </>
+              ))}
             {job?.error && <p className="warning">{job.error}</p>}
           </article>
         );
@@ -342,6 +448,31 @@ export function Roadmap({ path, t, goal, reserve, submit, inspect }: Props) {
           )}
         </>
       )}
+      {saved && team && !frozen && (
+        <>
+          <button disabled={busy || missing} onClick={preview}>
+            {t(
+              "Рассчитать назначения без запросов к моделям",
+              "Preview assignments locally",
+            )}
+          </button>
+          {forecast && (
+            <article className="director">
+              <b>
+                {t("Оценка API", "API estimate")} · {usd(forecast.estimate)} /{" "}
+                {usd(forecast.available)}
+              </b>
+              <small>
+                {t(
+                  "Расчёт по текущему HEAD без исправлений. После каждого шага оркестратор заново оценит файлы и лимиты.",
+                  "Estimate from HEAD without repairs. Files and limits are reassessed after each step.",
+                )}
+              </small>
+              <Choices items={forecast.assignments} t={t} preview />
+            </article>
+          )}
+        </>
+      )}
       {error && <p className="warning">{error}</p>}
       {finished && (
         <button
@@ -379,40 +510,55 @@ export function Roadmap({ path, t, goal, reserve, submit, inspect }: Props) {
                 )}
               </label>
             )}
-          <label className="consent">
-            <input
-              type="checkbox"
-              checked={arm}
-              onChange={(e) => {
-                setArm(e.target.checked);
-                consent(false);
-              }}
-            />
-            {t(
-              "Один раз продолжить при открытии AXIOM после прерывания, пока не истечёт общий срок.",
-              "Resume once when AXIOM reopens after interruption, within the original deadline.",
-            )}
-          </label>
+          {team ? (
+            <small>
+              {t(
+                "Ключи остаются в памяти окна. После перезапуска подключите модели и продолжите вручную. Лимит карты учитывает предыдущие запуски.",
+                "Keys stay in window memory. Reconnect and resume manually after restart. Earlier runs count against the cap.",
+              )}
+            </small>
+          ) : (
+            <label className="consent">
+              <input
+                type="checkbox"
+                checked={arm}
+                onChange={(e) => {
+                  setArm(e.target.checked);
+                  consent(false);
+                }}
+              />
+              {t(
+                "Один раз продолжить при открытии AXIOM после прерывания, пока не истечёт общий срок.",
+                "Resume once when AXIOM reopens after interruption, within the original deadline.",
+              )}
+            </label>
+          )}
           <label className="consent">
             <input
               type="checkbox"
               checked={agree}
               onChange={(e) => consent(e.target.checked)}
             />
-            {t(
-              "Доверяю проекту. Разрешаю Codex менять отдельные копии и запускать выбранную проверку. Расходуется подписка.",
-              "I trust this project. Allow Codex to edit isolated copies and run the selected check. Uses subscription quota.",
-            )}
+            {team
+              ? t(
+                  "Доверяю проекту. Разрешаю передавать контекст выбранным моделям, менять рабочие копии и выполнять проверку. Расходуются квоты и бюджет API.",
+                  "I trust this project. Allow the chosen models to receive context, edit working copies and run checks. Uses quota and API budget.",
+                )
+              : t(
+                  "Доверяю проекту. Разрешаю Codex менять отдельные копии и запускать выбранную проверку. Расходуется подписка.",
+                  "I trust this project. Allow Codex to edit isolated copies and run the selected check. Uses subscription quota.",
+                )}
           </label>
           <button
             className="primary"
-            disabled={!agree}
+            disabled={!agree || missing || busy || !!data?.totals?.held}
             onClick={() =>
               submit("road:" + road.id, () =>
                 invoke("road_run", {
                   id: road.id,
                   auto: false,
                   arm,
+                  ...access,
                   restart: retry ? latest(done)?.id : null,
                 }),
               )
@@ -424,7 +570,7 @@ export function Roadmap({ path, t, goal, reserve, submit, inspect }: Props) {
               : frozen
                 ? t("Продолжить", "Continue")
                 : t("Запустить карту", "Run roadmap")}{" "}
-            · {plan.minutes} {t("мин", "min")} · API $0
+            · {plan.minutes} {t("мин", "min")} · API {usd(team?.cap || 0)}
           </button>
         </>
       )}

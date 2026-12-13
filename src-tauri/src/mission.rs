@@ -3,6 +3,8 @@ use super::*;
 pub mod acceptance;
 #[path = "adaptive.rs"]
 mod adaptive;
+#[path = "director.rs"]
+pub mod director;
 #[path = "peer.rs"]
 mod peer;
 #[path = "repair.rs"]
@@ -92,6 +94,8 @@ struct Board {
     receipts: Vec<peer::Receipt>,
     live: Vec<Vec<String>>,
     switches: Vec<adaptive::Switch>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    picks: Vec<director::Pick>,
     projected: Vec<u64>,
     full_bytes: u64,
     sent_bytes: u64,
@@ -295,7 +299,7 @@ async fn plan(
     waves(&tasks, b.spec.parallel)
 }
 
-type Keys = std::collections::BTreeMap<String, String>;
+pub(crate) type Keys = std::collections::BTreeMap<String, String>;
 
 struct Assignment {
     job: Job,
@@ -354,6 +358,12 @@ fn prepare_worker(
     if target.is_none() {
         if let Some(model) = board.model(wave, slot) {
             author.model = model.into()
+        }
+        if let Some(link) = spec.road.as_ref().filter(|l| l.team.is_some()) {
+            if board.model(wave, slot).is_none() {
+                return Err("Missing assignment".into());
+            }
+            author.files = link.files.clone();
         }
     }
     w.engine_model = author.model.clone();
@@ -645,6 +655,9 @@ async fn batch(
         };
         a.job.stage = "working".into();
         if let Work::Scoped { ticket, .. } = &a.task {
+            if let Some(pick) = b.picks.last_mut() {
+                pick.cache_key = ticket.cache_key();
+            }
             total += ticket.price;
         }
         ids.push(a.job.id.clone());
@@ -1025,6 +1038,7 @@ async fn gate(
             memory::symptom(&b.verification).to_owned()
         };
         let hash = editor::digest(&j.diff);
+        b.record_gate(e, j, passed, &symptom)?;
         b.gates.push(Gate {
             position: b.cursor,
             elapsed: now().saturating_sub(j.created),
@@ -1069,7 +1083,7 @@ async fn gate(
             b.decision(&symptom, "disabled", None);
             return Err("Проверка не прошла / Verification failed".into());
         }
-        let target = match repair::diagnose(b, j, &symptom) {
+        let mut target = match repair::diagnose(b, j, &symptom) {
             Ok(t) => t,
             Err(reason) => {
                 b.decision(&symptom, reason, None);
@@ -1085,6 +1099,7 @@ async fn gate(
             return Err("Лимит исправлений исчерпан / Repair limit reached".into());
         }
         let fix = target.task(b)?;
+        b.dispatch(e, j, keys, &fix, Some(&mut target))?;
         b.decision(&symptom, "preparing", Some(&target));
         let before = j.cost;
         let result = batch(e, j, b, vec![fix], stop, keys, Some(&target)).await;
@@ -1204,6 +1219,7 @@ async fn execute(
         }
         b.reprice(e, j, keys)?;
         let tasks = b.waves[b.cursor].clone();
+        b.dispatch(e, j, keys, &tasks[0], None)?;
         let before = editor::digest(&j.diff);
         batch(e, j, b, tasks, &stop, keys, None).await?;
         if editor::digest(&j.diff) == before {
@@ -1412,7 +1428,9 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         work: work.to_string_lossy().to_string(),
         ..Default::default()
     };
-    let totals = if spec.origin.is_empty() {
+    let totals = if let Some(link) = spec.road.as_ref().filter(|l| l.team.is_some()) {
+        roadmap::totals(e, &link.id)?
+    } else if spec.origin.is_empty() {
         continuation::Totals::default()
     } else {
         continuation::totals(e, &spec.origin)?
@@ -1522,6 +1540,7 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         b.owners = old.owners;
         b.writers = old.writers;
         b.live = old.live;
+        b.picks = old.picks;
         b.projected = old.projected;
         b.switches = old.switches;
         b.receipts = old.receipts;
@@ -1714,7 +1733,7 @@ pub fn settle(state: State<'_, Engine>, id: String, amount: u64) -> Res<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     #[tokio::test]
     async fn verifies_exit_code() {
@@ -1997,7 +2016,37 @@ mod tests {
         assert_eq!(j.cost, 0);
     }
 
-    fn price_suite(dir: &Path, always_fail: bool) {
+    pub(crate) fn cache_director_repair(e: &Engine, s: &Spec) {
+        let mut scope = author::load(Path::new(&s.project), &["price.js".into()]).unwrap();
+        cache_step(
+            e,
+            s,
+            &mut scope,
+            "Fix price.js",
+            "total - discountPercent;",
+            "BROKEN;",
+        );
+        let target = repair::Target {
+            path: "price.js".into(),
+            owner: repair::Owner {
+                wave: 0,
+                slot: 0,
+                model: "Claude".into(),
+            },
+            line: None,
+            symptom: "assertion".into(),
+            identity: String::new(),
+        };
+        let board = Board {
+            spec: s.clone(),
+            waves: vec![vec!["Fix price.js".into()]],
+            ..Default::default()
+        };
+        let task = target.task(&board).unwrap();
+        let body = author::prompt(&scope, &s.task, &task, "");
+        cached_reply(e,&s.project,"Gemini",&body,json!({"summary":"repaired","edits":[{"path":"price.js","find":"BROKEN;","replace":"total - total * discountPercent / 100;"}]}).to_string());
+    }
+    pub(crate) fn price_suite(dir: &Path, always_fail: bool) {
         let assertion = if always_fail {
             "self.fail('existing error')"
         } else {
@@ -2587,7 +2636,7 @@ mod tests {
         assert!(validate_team(&b.spec, &Keys::new(), &[]).is_err());
     }
 
-    fn fixture(gemini: bool) -> (String, std::thread::JoinHandle<()>) {
+    pub(crate) fn fixture(gemini: bool) -> (String, std::thread::JoinHandle<()>) {
         mock_worker(gemini, false)
     }
     fn mock_worker(gemini: bool, bad: bool) -> (String, std::thread::JoinHandle<()>) {

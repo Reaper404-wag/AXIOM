@@ -210,6 +210,9 @@ impl Ticket {
             price,
         })
     }
+    pub(crate) fn cache_key(&self) -> Option<String> {
+        self.hash.clone()
+    }
     pub fn hit(&self) -> bool {
         self.cached.is_some()
     }

@@ -195,7 +195,7 @@ fn history(e: &Engine, path: &str) -> Res<History> {
     Ok(stats)
 }
 
-fn preference(policy: &str, kind: &str, model: &str) -> i32 {
+pub(crate) fn preference(policy: &str, kind: &str, model: &str) -> i32 {
     // Transparent preferences, not provider performance benchmarks.
     let order = match (policy, kind) {
         ("economy", _) => ["Ollama", "Codex", "DeepSeek", "Gemini", "Claude"],
