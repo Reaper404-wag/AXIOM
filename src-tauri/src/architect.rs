@@ -149,6 +149,7 @@ fn decode(
         tokens,
     };
     let plan = Plan {
+        lead: false,
         control: String::new(),
         goal: req.goal.clone(),
         phases,

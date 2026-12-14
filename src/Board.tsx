@@ -1,3 +1,4 @@
+import { LeadPanel, type LeadReport } from "./Lead";
 import { Choices, type PickInfo } from "./Director";
 import { AcceptancePanel, type Policy, type Progress } from "./Acceptance";
 import { PlanChanges } from "./Decisions";
@@ -52,6 +53,7 @@ export type Spec = {
 };
 export type Meta = {
   picks?: PickInfo[];
+  lead?: LeadReport;
   control_result?: string;
   control_log?: string;
   adjusted?: Route;
@@ -269,6 +271,15 @@ export function Board({
             new Date(board.spec.road.deadline).toLocaleTimeString()
           : board.spec.minutes + " min"}
       </div>
+      {!!board.lead?.status && (
+        <LeadPanel
+          key={board.spec.id}
+          t={t}
+          active={active}
+          path={board.spec.project}
+          report={board.lead}
+        />
+      )}
       {board.control_result && (
         <details open={board.control_result !== "passed"}>
           <summary

@@ -55,18 +55,29 @@ pub(super) fn implementation(path: &str) -> bool {
                     | "spec"
                     | "specs"
                     | "__tests__"
+                    | "testing"
+                    | "__mocks__"
+                    | "e2e"
+                    | "benches"
                     | "fixtures"
                     | "vendor"
                     | ".github"
                     | "node_modules"
             )
         })
+        && !matches!(
+            base.split('.').next(),
+            Some("test" | "tests" | "spec" | "specs")
+        )
         && !base.starts_with("test_")
         && !base.starts_with("spec_")
         && ![
             ".test.",
             ".spec.",
             "_test.",
+            "_tests.",
+            ".tests.",
+            ".specs.",
             "_spec.",
             "test.java",
             "tests.cs",

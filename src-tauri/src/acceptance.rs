@@ -112,9 +112,9 @@ pub(super) struct Progress {
 // Parse only plus-lines in unified hunks. Header-like code inside a hunk
 // cannot change the path or supply line numbers to the judge.
 #[derive(Default)]
-struct Lines<'a>(BTreeMap<&'a str, Vec<(usize, &'a str)>>);
+pub(super) struct Lines<'a>(BTreeMap<&'a str, Vec<(usize, &'a str)>>);
 impl<'a> Lines<'a> {
-    fn parse(diff: &'a str) -> Self {
+    pub(super) fn parse(diff: &'a str) -> Self {
         let mut result = Self::default();
         let mut file = None;
         let mut at = None;
@@ -150,7 +150,7 @@ impl<'a> Lines<'a> {
         }
         result
     }
-    fn find(&self, path: &str, needle: &str) -> Option<usize> {
+    pub(super) fn find(&self, path: &str, needle: &str) -> Option<usize> {
         if needle.trim().chars().count() < 3 || needle.contains(['\r', '\n']) {
             return None;
         }

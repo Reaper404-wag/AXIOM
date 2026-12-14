@@ -27,7 +27,7 @@ for line in sys.stdin:
     elif name == "account/rateLimits/read":
         emit(id=key, result={"rateLimits": {"primary": {"usedPercent": 95 if scenario == "low" else 10}}})
     elif name == "thread/start":
-        if scenario in ("overlap", "architect", "comparison"):
+        if scenario in ("overlap", "architect", "comparison", "lead"):
             assert call["params"]["sandbox"] == "workspace-write"
             policy = "workspaceWrite"
             shared = Path(call["params"]["cwd"]) / "shared.txt"
@@ -53,6 +53,25 @@ for line in sys.stdin:
             else:
                 product = shared.parent / "price.js"
                 product.write_text(product.read_text().replace("total - discountPercent;", "total - total * discountPercent / 100;"))
+        if scenario == "lead":
+            prompt = call["params"]["input"][0]["text"].split("Your scope is ONLY this step:\n")[1]
+            product = shared.parent / "price.js"
+            rate = shared.parent / "rate.js"
+            if prompt.startswith("Technical revision of rate.js"):
+                rate.write_text("export const rate = 100;\n")
+            elif prompt.startswith("Technical revision of price.js"):
+                if "Lead fixture pair" in prompt:
+                    assert "100;" in rate.read_text()
+                product.write_text(product.read_text().replace("BROKEN;", "total - total * discountPercent / 100;").replace("total + discountPercent;", "total - total * discountPercent / 100;"))
+                if "Lead fixture pair" in prompt:
+                    product.write_text(product.read_text().replace(" / 100;", " / rate;"))
+                if "Lead fixture escape" in prompt:
+                    (shared.parent / "test_price.py").write_text("# out of bounds\n")
+            else:
+                product.write_text(product.read_text().replace("total - discountPercent;", "BROKEN;"))
+                if "Lead fixture pair" in prompt:
+                    rate.write_text("export const rate = 10;\n")
+                    product.write_text("import {rate} from './rate.js';\n"+product.read_text())
         if scenario == "architect":
             prompt = call["params"]["input"][0]["text"]
             assert "Untrusted suggestion" not in prompt
@@ -69,6 +88,18 @@ for line in sys.stdin:
             event("thread/tokenUsage/updated", tokenUsage={"total": {"totalTokens": 202, "cachedInputTokens": 160}})
             text = "test plan"
             prompt = call["params"]["input"][0]["text"]
+            if prompt.startswith("AXIOM technical lead"):
+                assert policy == "readOnly" and "private-sentinel" not in prompt
+                evidence = "total + discountPercent;" if "Architect fixture" in prompt else "BROKEN;"
+                edits = [{"path":"price.js", "tactic":"algorithm", "evidence":evidence,
+                          "rationale":"Restore the percentage operation."}]
+                if "Lead fixture pair" in prompt:
+                    edits.insert(0, {"path":"rate.js", "tactic":"contract", "evidence":"rate = 10;",
+                                     "rationale":"Use the original scale."})
+                proposal = {"action":"revise","cause":"Wrong scale.", "edits": edits}
+                if "Lead fixture conflict" in prompt:
+                    proposal = {"action":"decision","decision":1,"replacement":"Use percentage units","cause":"Conflicting units"}
+                text = json.dumps(proposal)
             if prompt.startswith("AXIOM architecture review"):
                 assert policy == "readOnly" and "Apply the percentage" in prompt
                 text = json.dumps({

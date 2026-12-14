@@ -5,6 +5,8 @@ pub mod acceptance;
 mod adaptive;
 #[path = "director.rs"]
 pub mod director;
+#[path = "lead.rs"]
+mod lead;
 #[path = "peer.rs"]
 mod peer;
 #[path = "repair.rs"]
@@ -78,6 +80,8 @@ struct Board {
     waves: Vec<Vec<String>>,
     splits: Vec<replan::Split>,
     accept: acceptance::Progress,
+    #[serde(skip_serializing_if = "lead::Progress::empty")]
+    lead: lead::Progress,
     replays: u8,
     local_replays: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -428,8 +432,14 @@ fn prepare_worker(
             visible,
         } = compact::packet(&scope, &spec.goal(), &w.task, &spec.excerpt, spec.compact);
         let key = keys.get(&author.model).ok_or("Missing model key")?;
-        let ticket =
-            advisors::Ticket::prepare(e, &w.project, &author.model, key, &body, spec.cache)?;
+        let ticket = advisors::Ticket::prepare(
+            e,
+            &w.project,
+            &author.model,
+            key,
+            &body,
+            spec.cache && !target.is_some_and(|t| t.symptom == "lead"),
+        )?;
         w.metadata = json!({"files":author.files,"reservation":ticket.price,"cacheHit":ticket.hit(),"original":original,"packed":body.len(),"partial":visible.keys().collect::<Vec<_>>()});
         Work::Scoped {
             scope,
@@ -657,11 +667,9 @@ async fn batch(
         };
         a.job.stage = "working".into();
         if let Work::Scoped { ticket, .. } = &a.task {
-            if let Some(pick) = b
-                .picks
-                .last_mut()
-                .filter(|_| !target.is_some_and(|t| t.symptom == "acceptance"))
-            {
+            if let Some(pick) = b.picks.last_mut().filter(|_| {
+                !target.is_some_and(|t| matches!(t.symptom.as_str(), "acceptance" | "lead"))
+            }) {
                 pick.cache_key = ticket.cache_key();
             }
             total += ticket.price;
@@ -703,7 +711,7 @@ async fn batch(
         if t.symptom == "acceptance" {
             b.accept.local_count = 1;
             b.accept.spent = true;
-        } else {
+        } else if t.symptom != "lead" {
             b.attempts += 1;
             b.failures.push(t.identity.clone());
             if let Some(d) = b.decisions.last_mut() {
@@ -801,6 +809,22 @@ async fn batch(
         if !b.spec.peer.is_empty() {
             for path in touched(&w.diff) {
                 b.writers.entry(path).or_default().insert(provider.clone());
+            }
+        }
+        if b.spec.road.as_ref().is_some_and(|l| l.lead) {
+            for path in touched(&w.diff)
+                .into_iter()
+                .filter(|name| repair::implementation(name))
+            {
+                let wave = target.map_or(b.cursor, |t| t.owner.wave);
+                b.lead.owners.insert(
+                    path,
+                    repair::Owner {
+                        wave,
+                        slot,
+                        model: provider.clone(),
+                    },
+                );
             }
         }
         if target.is_none() && b.spec.acceptance.is_some() {
@@ -1062,6 +1086,9 @@ async fn gate(
             }
         }
         if passed {
+            if b.lead.status == "checking" {
+                b.lead.status = "tested".into();
+            }
             b.accept.dirty = false;
             b.owners.clear();
             b.verified = b.cursor;
@@ -1084,6 +1111,10 @@ async fn gate(
         if symptom == "empty_suite" {
             b.decision(&symptom, "empty", None);
             return Err("Тесты не найдены / No tests executed".into());
+        }
+        if b.lead.status == "checking" {
+            b.lead.status = "failed".into();
+            return Err("План техлида не прошёл тесты / Lead revision failed tests".into());
         }
         if b.accept.dirty || b.spec.demo || b.spec.retry == 0 || pause_requested(e) {
             b.decision(&symptom, "disabled", None);
@@ -1211,8 +1242,29 @@ async fn execute(
             || b.route()
                 .and_then(|p| p.graph.as_ref())
                 .is_some_and(|g| g.needs_check(b.cursor, b.verified));
-        if pending > 0 && (at_end || due || pause_requested(e) || b.check_failed) {
-            gate(e, j, b, keys, &mut stop).await?;
+        if (pending > 0 && (at_end || due || pause_requested(e) || b.check_failed))
+            || b.lead.status == "checking"
+            || b.check_failed
+        {
+            let previous = b.gates.len();
+            let choices = b.decisions.len();
+            if let Err(failure) = gate(e, j, b, keys, &mut stop).await {
+                // A failed assertion is different from a failed request, a
+                // rejected patch, a pause, or a broken test environment.
+                let code_failure = b.gates.len() > previous
+                    && b.check_failed
+                    && b.decisions.len() > choices
+                    && b.decisions.last().is_some_and(|d| {
+                        matches!(
+                            d.status.as_str(),
+                            "disabled" | "ambiguous" | "limit" | "repeated"
+                        )
+                    });
+                if !code_failure || !lead::intervene(e, j, b, keys, &mut stop, false).await? {
+                    return Err(failure);
+                }
+                gate(e, j, b, keys, &mut stop).await?;
+            }
             if pause_requested(e) {
                 return Err("Пауза после проверки / Paused at checkpoint".into());
             }
@@ -1246,40 +1298,50 @@ async fn execute(
     {
         return Err("Миссия не изменила патч / No progress in mission".into());
     }
-    acceptance::run(e, j, b, keys, &mut stop).await?;
-    if let Some(link) = &b.spec.road {
-        if link.index + 1 == link.count && !link.control.is_empty() {
-            let suite = link.control.clone();
-            let dir = Path::new(&j.work).to_owned();
-            b.control_result = "blocked".into();
-            b.persist(e, j, "verifying")?;
-            if *stop.borrow() {
-                return Err("Stopped".into());
-            }
-            if combined_patch(&dir, j, b)? != j.diff {
-                return Err("Worktree changed".into());
-            }
-            let (ok, log) = verify(&dir, &suite, &mut stop).await?;
-            b.control_log = log;
-            if *stop.borrow() {
-                return Err("Stopped".into());
-            }
-            if combined_patch(&dir, j, b)? != j.diff {
-                return Err("Контроль изменил файлы / Control modified files".into());
-            }
-            if !ok {
-                let reason = memory::symptom(&b.control_log);
-                if matches!(reason, "assertion" | "types" | "syntax") {
-                    b.control_result = "failed".into();
-                    b.reject_control(e)?;
+    loop {
+        acceptance::run(e, j, b, keys, &mut stop).await?;
+        if let Some(link) = &b.spec.road {
+            if link.index + 1 == link.count && !link.control.is_empty() {
+                let suite = link.control.clone();
+                let dir = Path::new(&j.work).to_owned();
+                b.control_result = "blocked".into();
+                b.persist(e, j, "verifying")?;
+                if *stop.borrow() {
+                    return Err("Stopped".into());
                 }
-                return Err(format!(
+                if combined_patch(&dir, j, b)? != j.diff {
+                    return Err("Worktree changed".into());
+                }
+                let (ok, log) = verify(&dir, &suite, &mut stop).await?;
+                b.control_log = log;
+                if *stop.borrow() {
+                    return Err("Stopped".into());
+                }
+                if combined_patch(&dir, j, b)? != j.diff {
+                    return Err("Контроль изменил файлы / Control modified files".into());
+                }
+                if !ok {
+                    let reason = memory::symptom(&b.control_log);
+                    if matches!(reason, "assertion" | "types" | "syntax") {
+                        b.control_result = "failed".into();
+                        b.reject_control(e)?;
+                        if lead::intervene(e, j, b, keys, &mut stop, true).await? {
+                            gate(e, j, b, keys, &mut stop).await?;
+                            continue;
+                        }
+                    }
+                    return Err(format!(
                     "Итоговая проверка не пройдена / Final check did not pass · {suite} · {reason}"
                 ));
+                }
+                b.control_result = "passed".into();
+                b.log(format!("✓ {} · итоговая проверка / final check", suite));
             }
-            b.control_result = "passed".into();
-            b.log(format!("✓ {} · итоговая проверка / final check", suite));
         }
+        break;
+    }
+    if b.lead.status == "tested" {
+        b.lead.status = "resolved".into();
     }
     if !b.spec.reviewer.is_empty() && !b.spec.demo {
         peer::review(e, j, b, keys, &mut stop).await?;
@@ -1538,6 +1600,10 @@ pub async fn begin(e: &Engine, mut spec: Spec, keys: Keys) -> Res<String> {
         {
             return Err("Team changed".into());
         }
+        if current.lead.blocked() {
+            return Err("Техлид остановил работу. Проверьте отчёт перед перезапуском миссии / Review lead report before restarting mission".into());
+        }
+        b.lead = old.lead;
         b.accept = old.accept;
         if spec.restore_verified && current.accept.dirty {
             // The last passing snapshot predates the first judgment. Reuse an

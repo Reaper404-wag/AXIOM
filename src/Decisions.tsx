@@ -42,10 +42,12 @@ export function Decisions({
   path,
   t,
   invalidate,
+  suggestion,
 }: {
   path: string;
   t: T;
   invalidate: () => void;
+  suggestion?: { decision: number; replacement: string; cause: string };
 }) {
   const [rows, show] = useState<Entry[]>([]),
     [error, fail] = useState(""),
@@ -98,7 +100,7 @@ export function Decisions({
     }
   }
   return (
-    <details className="cadence rules">
+    <details className="cadence rules" open={suggestion ? true : undefined}>
       <summary>
         {t("Архитектурные решения", "Architecture decisions")} · {active.length}
         {error ? " !" : ""}
@@ -115,31 +117,64 @@ export function Decisions({
           "Protected paths block AXIOM patches project-wide. They allow reading, manual edits and terminal access.",
         )}
       </small>
-      {active.map((r) => (
-        <div key={r.id} className="record">
-          <b>#{r.id}</b> {r.text}
-          {r.protect && (
-            <code>
-              <LockKeyhole />
-              {r.protect}
-            </code>
+      {suggestion && !active.some((r) => r.id === suggestion.decision) && (
+        <small>
+          {t(
+            "Версия уже изменилась. Предложение устарело.",
+            "The decision has changed. Proposal expired.",
           )}
-          {r.why && <small>{r.why}</small>}
-          <div className="row">
-            <button disabled={editing} onClick={() => open(r)}>
-              {t("Изменить", "Revise")}
-            </button>
-            <button disabled={editing} onClick={() => open(r, true)}>
-              {t("В архив", "Archive")}
-            </button>
+        </small>
+      )}
+      {active
+        .filter((r) => !suggestion || r.id === suggestion.decision)
+        .map((r) => (
+          <div key={r.id} className="record">
+            <b>#{r.id}</b> {r.text}
+            {r.protect && (
+              <code>
+                <LockKeyhole />
+                {r.protect}
+              </code>
+            )}
+            {r.why && <small>{r.why}</small>}
+            {suggestion ? (
+              <button
+                disabled={editing}
+                onClick={() => {
+                  set({
+                    previous: r.id,
+                    why: suggestion.cause,
+                    protect: r.protect,
+                    text: suggestion.replacement,
+                    retired: false,
+                  });
+                  edit(true);
+                }}
+              >
+                {t(
+                  "Открыть предложение как черновик",
+                  "Open proposal as a draft",
+                )}
+              </button>
+            ) : (
+              <div className="row">
+                <button disabled={editing} onClick={() => open(r)}>
+                  {t("Изменить", "Revise")}
+                </button>
+                <button disabled={editing} onClick={() => open(r, true)}>
+                  {t("В архив", "Archive")}
+                </button>
+              </div>
+            )}
           </div>
-        </div>
-      ))}
+        ))}
       {!editing ? (
-        <button onClick={() => open()}>
-          <Plus />
-          {t("Добавить решение", "Add decision")}
-        </button>
+        suggestion ? null : (
+          <button onClick={() => open()}>
+            <Plus />
+            {t("Добавить решение", "Add decision")}
+          </button>
+        )
       ) : (
         <div className="record">
           {form.retired ? (
@@ -166,6 +201,7 @@ export function Decisions({
                   "Protect a file or folder · optional",
                 )}
                 <input
+                  readOnly={!!suggestion}
                   value={form.protect}
                   onChange={(e) => set({ ...form, protect: e.target.value })}
                   placeholder="src/contracts"
@@ -197,7 +233,7 @@ export function Decisions({
         </div>
       )}
       {error && <p className="warning">{error}</p>}
-      {!!rows.length && (
+      {!suggestion && !!rows.length && (
         <details className="record">
           <summary>
             {t("Журнал решений", "Decision history")} · {rows.length}

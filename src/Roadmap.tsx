@@ -1,3 +1,4 @@
+import { needsRestart } from "./Lead";
 import { Quality } from "./Quality";
 import { Architect, type Design } from "./Architect";
 import {
@@ -31,6 +32,7 @@ export type Plan = {
   reserve: number;
   check: string;
   control?: string;
+  lead?: boolean;
 };
 type Road = {
   id: string;
@@ -40,6 +42,7 @@ type Road = {
   deadline: number;
 };
 type Run = {
+  lead?: string;
   pending?: string;
   id: string;
   index: number;
@@ -124,6 +127,9 @@ export function Roadmap({
     finished = done === plan.phases.length,
     team = plan.team,
     pending = latest(done)?.pending,
+    leadReview = jobs.filter((j) => j.lead).at(-1),
+    blocked = needsRestart(latest(done)?.lead),
+    canLead = plan.check !== "git" || !!plan.control,
     quick = !!plan.design && !road && !saved,
     ready =
       !!plan.goal.trim() &&
@@ -158,6 +164,7 @@ export function Roadmap({
   function change(p: Partial<Plan>) {
     const next = { ...plan, ...p };
     if (next.check === next.control) delete next.control;
+    if (next.check === "git" && !next.control) delete next.lead;
     edit(next);
     predict(undefined);
     consent(false);
@@ -296,6 +303,47 @@ export function Roadmap({
             spent={data?.totals?.spent || 0}
             held={data?.totals?.held || 0}
           />
+          {(!frozen || plan.lead) && (
+            <article className="director">
+              <label className="consent">
+                <input
+                  type="checkbox"
+                  checked={!!plan.lead}
+                  disabled={busy || frozen || !canLead}
+                  onChange={(e) =>
+                    change({ lead: e.target.checked || undefined })
+                  }
+                />
+                {t(
+                  "Техлид · один раз за карту",
+                  "Tech lead · once per roadmap",
+                )}
+              </label>
+              {!canLead && (
+                <small>
+                  {t(
+                    "Выберите тесты проекта или добавьте итоговую проверку.",
+                    "Select project tests or a final test suite.",
+                  )}
+                </small>
+              )}
+              {plan.lead && (
+                <small>
+                  {t(
+                    "При ошибке тестов Codex изучит рабочую копию в режиме чтения. Авторы смогут исправить до двух файлов текущей миссии с повторной проверкой. Изменения правил требуют вашего решения. Расходуются квота Codex и бюджет выбранных API.",
+                    "On test failure Codex inspects the worktree read-only. Authors may revise up to two files in this mission with new checks. Rule changes require your approval. Uses Codex quota and the selected API budget.",
+                  )}
+                </small>
+              )}
+              {leadReview && (
+                <button onClick={() => inspect(leadReview.id)}>
+                  {t("Открыть отчёт техлида", "Open lead report")} ·{" "}
+                  {leadReview.index + 1}
+                  <ArrowRight />
+                </button>
+              )}
+            </article>
+          )}
           {!frozen && (
             <small>
               {t(
@@ -677,7 +725,7 @@ export function Roadmap({
                       "Saved locally. Each mission waits for verification. Apply the final patch manually.",
                     )}
               </small>
-              {plan.check === "git" && (
+              {plan.check === "git" && !plan.control && (
                 <p className="warning">
                   {t(
                     "Git проверит формат патча. Поведение программы останется без автоматических тестов.",
@@ -693,7 +741,16 @@ export function Roadmap({
                   )}
                 </small>
               )}
+              {blocked && !retry && (
+                <p className="warning">
+                  {t(
+                    "Техлид остановил работу. Проверьте отчёт перед перезапуском миссии или созданием новой карты.",
+                    "Tech lead stopped. Review the report before restarting this mission or creating a new roadmap.",
+                  )}
+                </p>
+              )}
               {pending &&
+                !blocked &&
                 !retry &&
                 (source === latest(done)?.id ? (
                   <label className="consent">
@@ -786,6 +843,7 @@ export function Roadmap({
                   busy ||
                   !!data?.totals?.held ||
                   !ready ||
+                  (blocked && !retry) ||
                   (!!pending && !confirm && !retry)
                 }
                 onClick={async () => {

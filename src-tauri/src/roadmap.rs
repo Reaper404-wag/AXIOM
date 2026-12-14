@@ -30,6 +30,8 @@ impl Phase {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lead: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     control: String,
     #[serde(default)]
@@ -53,6 +55,8 @@ pub struct Road {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Link {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
     #[serde(skip)]
     pub adjustments: std::collections::BTreeMap<String, i32>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -76,6 +80,9 @@ pub struct Link {
 }
 impl Plan {
     fn validate(&self) -> Res<()> {
+        if self.lead && self.check == "git" && self.control.is_empty() {
+            return Err("Для техлида нужен набор тестов / Tech lead requires a test suite".into());
+        }
         if !self.control.is_empty()
             && (self.control == self.check
                 || !matches!(self.control.as_str(), "node" | "cargo" | "npm" | "python"))
@@ -236,10 +243,11 @@ struct Record {
     error: String,
     verified: usize,
     pending: String,
+    lead: String,
 }
 fn progress(e: &Engine, id: &str) -> Res<Vec<Record>> {
     let db = e.db.lock().unwrap();
-    let mut stmt=db.prepare("SELECT id,json_extract(data,'$.metadata.spec.road.index'),json_extract(data,'$.stage'),json_extract(data,'$.error'),json_extract(data,'$.metadata.verified'),coalesce(json_extract(data,'$.metadata.accept.pending'),'') FROM jobs WHERE json_extract(data,'$.mode')='mission' AND json_extract(data,'$.metadata.spec.road.id')=? ORDER BY rowid").map_err(err)?;
+    let mut stmt=db.prepare("SELECT id,json_extract(data,'$.metadata.spec.road.index'),json_extract(data,'$.stage'),json_extract(data,'$.error'),json_extract(data,'$.metadata.verified'),coalesce(json_extract(data,'$.metadata.accept.pending'),''),coalesce(json_extract(data,'$.metadata.lead.status'),'') FROM jobs WHERE json_extract(data,'$.mode')='mission' AND json_extract(data,'$.metadata.spec.road.id')=? ORDER BY rowid").map_err(err)?;
     let rows = stmt
         .query_map([id], |r| {
             Ok(Record {
@@ -249,6 +257,7 @@ fn progress(e: &Engine, id: &str) -> Res<Vec<Record>> {
                 error: r.get(3)?,
                 verified: r.get(4)?,
                 pending: r.get(5)?,
+                lead: r.get(6)?,
             })
         })
         .map_err(err)?;
@@ -411,6 +420,7 @@ impl Road {
             design.tokens = 0;
         }
         let link = Link {
+            lead: self.plan.lead,
             adjustments: match &team {
                 Some(t) => quality::adjustments(e, &self.project, &self.id, t)?,
                 None => Default::default(),
@@ -459,7 +469,7 @@ impl Road {
                 .map(|t| t.quality.clone())
                 .unwrap_or("economy".into()),
             cache: team.is_some(),
-            baseline: team.is_some() && self.plan.check != "git",
+            baseline: (team.is_some() || self.plan.lead) && self.plan.check != "git",
             retry: team.as_ref().is_some_and(|t| t.repair) as u8,
             check: self.plan.check.clone(),
             minutes: self.plan.minutes,
@@ -684,6 +694,7 @@ mod tests {
         let e = Engine::open(tmp.path().join("db")).unwrap();
         let path = e.register(&dir).unwrap();
         let plan = Plan {
+            lead: false,
             control: String::new(),
             design: None,
             team: None,
@@ -913,6 +924,172 @@ test('discount',()=>assert.deepEqual([price(200,15), price(100,0),price(300,100)
             ],
         )
         .unwrap();
+    }
+    fn with_lead(tmp: &tempfile::TempDir, step: &str) -> (Engine, Road) {
+        let (e, mut r) = setup(tmp);
+        mission::tests::price_suite(Path::new(&r.project), false);
+        r.plan.lead = true;
+        r.plan.check = "python".into();
+        r.plan.phases.truncate(1);
+        r.plan.phases[0].steps = step.into();
+        let road = keep(&e, r.project, r.plan, r.id).unwrap();
+        (e, road)
+    }
+    #[tokio::test]
+    async fn lead_two_file_plan_rechecks_and_continues_the_roadmap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, mut r) = with_lead(&tmp, "Lead fixture pair");
+        let root = Path::new(&r.project);
+        fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+        fs::write(root.join("contract.test.mjs"),r#"import test from 'node:test';
+import assert from 'node:assert/strict';
+import {price} from './price.js';
+test('cross module units',()=>assert.deepEqual([price(200,15),price(300,100),price(40,12.5)],[170,0,35]));
+"#).unwrap();
+        ws::git(root, &["add", "package.json", "contract.test.mjs"]).unwrap();
+        ws::git(
+            root,
+            &[
+                "-c",
+                "user.name=AXIOM",
+                "-c",
+                "user.email=local@axiom.invalid",
+                "commit",
+                "--no-gpg-sign",
+                "-m",
+                "suite",
+            ],
+        )
+        .unwrap();
+        let base = ws::clean(root).unwrap();
+        r.plan.control = "node".into();
+        r.plan.phases.push(Phase {
+            title: "Next".into(),
+            steps: "Overlap fixture A price.js".into(),
+            files: String::new(),
+            after: vec![1],
+        });
+        let r = keep(&e, r.project, r.plan, r.id).unwrap();
+        let id = run(&e, &r.id, false, false, None).await.unwrap();
+        let j = e.get(&id).unwrap();
+        assert!(passed(&j), "{} {}", j.error, j.metadata["lead"]);
+        let jobs = progress(&e, &r.id).unwrap();
+        assert_eq!(jobs.len(), 2);
+        let before = e.get(&jobs[0].id).unwrap();
+        let lead = &before.metadata["lead"];
+        assert_eq!(lead["status"], "resolved");
+        assert_eq!(lead["completed"], 2);
+        assert_eq!(lead["edits"][0]["path"], "rate.js");
+        assert_eq!(lead["edits"][1]["path"], "price.js");
+        assert_eq!(before.metadata["attempts"], 0);
+        assert_eq!(before.metadata["gates"][0]["passed"], false);
+        assert_eq!(before.metadata["gates"][1]["passed"], true);
+        assert_eq!(j.metadata["control_result"], "passed");
+        assert!(
+            j.diff.contains(" / rate;")
+                && j.diff.contains("rate = 100;")
+                && j.diff.contains("shared.txt")
+        );
+        let q = quality::report(&e, &r.project).unwrap();
+        assert_eq!(q["all"]["first"], 0);
+        assert_eq!(q["all"]["interventions"], 1);
+        assert_eq!(q["all"]["recovered"], 1);
+        assert_eq!(ws::clean(Path::new(&r.project)).unwrap(), base);
+    }
+    #[tokio::test]
+    async fn lead_rechecks_acceptance_after_manual_override_and_failed_control() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, mut r) = with_lead(&tmp, "Architect fixture price.js");
+        add_control(Path::new(&r.project));
+        r.plan.control = "node".into();
+        r.plan.design = Some(architect::Design {
+            summary: "Discount".into(),
+            criteria: vec!["Apply the percentage".into()],
+            correct: false,
+            base: ws::clean(Path::new(&r.project)).unwrap(),
+            policy: policy(&e, &r.project).unwrap(),
+            tokens: 0,
+        });
+        r = keep(&e, r.project, r.plan, r.id).unwrap();
+        let first = run(&e, &r.id, false, false, None).await.unwrap();
+        let j = e.get(&first).unwrap();
+        assert!(j.metadata["lead"]["status"] == "");
+        let key = j.metadata["accept"]["pending"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let id = launch_inner(&e, &r.id, false, false, None, Some(key), &Keys::new(), 0)
+            .await
+            .unwrap();
+        let j = e.get(&id).unwrap();
+        assert!(passed(&j), "{} {}", j.error, j.metadata["lead"]);
+        assert_eq!(j.metadata["lead"]["status"], "resolved");
+        assert_eq!(j.metadata["accept"]["manual"], "");
+        assert_eq!(j.metadata["accept"]["reports"].as_array().unwrap().len(), 2);
+        assert_eq!(j.metadata["accept"]["strategy"], "passed");
+        assert_eq!(j.metadata["control_result"], "passed");
+        let q = quality::report(&e, &r.project).unwrap();
+        assert_eq!(q["all"]["caught"], 1);
+        assert_eq!(q["all"]["recovered"], 1);
+    }
+    #[tokio::test]
+    async fn lead_architecture_conflict_preserves_rule_and_consumes_one_review_across_restarts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, r) = with_lead(&tmp, "Lead fixture conflict");
+        e.db.lock().unwrap().execute("INSERT INTO architecture_log(project,previous,rule,protect,why,retired,created) VALUES(?,0,'Use fractions','contracts','',0,1)",[&r.project]).unwrap();
+        let initial = decisions::rules(&e, &r.project).unwrap();
+        let first = run(&e, &r.id, false, false, None).await.unwrap();
+        let j = e.get(&first).unwrap();
+        assert_eq!(j.stage, "paused", "{}", j.error);
+        assert_eq!(j.metadata["lead"]["status"], "decision");
+        assert_eq!(j.metadata["lead"]["decision"], 1);
+        assert_eq!(j.metadata["lead"]["completed"], 0);
+        drop(e);
+        let e = Engine::open(tmp.path().join("db")).unwrap();
+        assert!(run(&e, &r.id, false, false, None).await.is_err());
+        let next = run(&e, &r.id, false, false, Some(first)).await.unwrap();
+        let j = e.get(&next).unwrap();
+        assert_eq!(j.stage, "paused");
+        assert_eq!(j.metadata["lead"]["status"], "");
+        assert_eq!(j.metadata["agents"].as_array().unwrap().len(), 1);
+        assert_eq!(decisions::rules(&e, &r.project).unwrap(), initial);
+    }
+    #[tokio::test]
+    async fn lead_rejects_test_edits_and_never_issues_partial_patch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, r) = with_lead(&tmp, "Lead fixture escape");
+        let id = run(&e, &r.id, false, false, None).await.unwrap();
+        let j = e.get(&id).unwrap();
+        assert_eq!(j.stage, "paused");
+        assert!(j.error.contains("scope mismatch"), "{}", j.error);
+        assert_eq!(j.metadata["lead"]["status"], "blocked");
+        assert!(!j.diff.contains("out of bounds"));
+        assert!(!passed(&j));
+    }
+    #[tokio::test]
+    async fn lead_preflight_blocks_paid_revision_at_zero_remaining_budget() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, mut r) = with_lead(&tmp, "Fix price.js");
+        r.plan.team = Some(Team {
+            models: vec!["Claude".into()],
+            quality: "auto".into(),
+            cap: 0,
+            repair: false,
+        });
+        r.plan.phases[0].files = "price.js".into();
+        r = keep(&e, r.project, r.plan, r.id).unwrap();
+        r.prepare(&e, false, false).unwrap();
+        let spec = r.next(&e, false).unwrap().unwrap();
+        mission::tests::cache_director_repair(&e, &spec);
+        let id = mission::begin(&e, spec, offline()).await.unwrap();
+        let j = e.get(&id).unwrap();
+        assert_eq!(
+            j.metadata["lead"]["status"], "budget",
+            "{} {}",
+            j.error, j.metadata["lead"]
+        );
+        assert_eq!(j.metadata["agents"].as_array().unwrap().len(), 2);
+        assert_eq!((j.cost, j.held), (0, 0));
     }
     #[tokio::test]
     async fn matched_solo_codex_claude_and_team_run_identical_tests() {

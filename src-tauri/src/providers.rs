@@ -131,6 +131,11 @@ pub async fn codex(
         let mut cmd = std::process::Command::new("python");
         let scenario = if job.mode == "worker" && job.task.starts_with("Overlap fixture ") {
             "overlap"
+        } else if job.mode == "worker"
+            && (job.task.starts_with("Technical revision of ")
+                || job.task.starts_with("Lead fixture "))
+        {
+            "lead"
         } else if job.mode == "worker" && job.task.starts_with("Quality fixture ") {
             "comparison"
         } else if job.mode == "worker"

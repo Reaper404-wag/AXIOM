@@ -1156,3 +1156,36 @@ aside .scroll {
   font-weight: 500;
   color: #b8bac6;
 }
+
+.lead-report,
+.lead-edit {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.lead-report {
+  border: 1px solid #444651;
+  border-left: 2px solid var(--lav);
+  border-radius: 8px;
+  background: #1b1c22;
+  padding: 14px;
+  font-size: 13px;
+}
+.lead-report .row svg,
+.lead-edit code {
+  color: var(--lav);
+}
+.lead-edit {
+  gap: 4px;
+  padding-block: 8px;
+  border-top: 1px solid #363640;
+}
+.lead-report button {
+  justify-self: start;
+}
+.lead-report .rules textarea {
+  width: 100%;
+  min-height: 84px;
+}

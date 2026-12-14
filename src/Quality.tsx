@@ -15,6 +15,8 @@ type Summary = {
   caught: number;
   controlled: number;
   retries: number;
+  interventions: number;
+  recovered: number;
   replays: number;
   spent: number;
   held: number;
@@ -147,6 +149,14 @@ export function Quality({ path, t }: { path: string; t: T }) {
             <div className="quality-notes">
               {[
                 [t("Повтор или доработка", "Retry or repair"), s.retries],
+                [t("Разборы техлида", "Lead reviews"), s.interventions],
+                [
+                  t(
+                    "Принято после правок техлида",
+                    "Accepted after lead edits",
+                  ),
+                  s.recovered,
+                ],
                 [t("Кэш исполнителя", "Worker cache"), s.replays],
                 [t("Пропуск требований", "Missed requirements"), s.gaps],
                 [t("Итоговый тест пройден", "Final test passed"), s.controlled],

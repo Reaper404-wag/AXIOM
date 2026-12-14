@@ -23,6 +23,8 @@ struct Attempt {
     replay: bool,
     solo: bool,
     models: Vec<String>,
+    lead: String,
+    control_failure: bool,
     cost: u64,
     held: u64,
     elapsed: u64,
@@ -42,6 +44,8 @@ struct Summary {
     caught: usize,
     controlled: usize,
     retries: usize,
+    interventions: usize,
+    recovered: usize,
     replays: usize,
     spent: u64,
     held: u64,
@@ -133,7 +137,11 @@ impl Summary {
         self.retries += retry as usize;
         self.gaps += attempts.iter().any(|a| a.gap) as usize;
         self.replays += attempts.iter().any(|a| a.replay) as usize;
-        self.caught += attempts.iter().any(|a| a.result == "failed") as usize;
+        let lead = attempts.iter().any(|a| !a.lead.is_empty());
+        self.interventions += lead as usize;
+        self.caught += attempts
+            .iter()
+            .any(|a| a.result == "failed" || a.control_failure) as usize;
         self.controlled += attempts.iter().any(|a| a.result == "passed") as usize;
         for a in attempts {
             self.spent += a.cost;
@@ -159,6 +167,7 @@ impl Summary {
             self.stopped += 1;
         } else {
             self.accepted += 1;
+            self.recovered += attempts.iter().any(|a| a.lead == "resolved") as usize;
             if !retry && !attempts.iter().any(|a| a.gap) {
                 self.first += 1;
             }
@@ -230,11 +239,13 @@ fn collect(e: &Engine, project: &str, exclude: &str) -> Res<Option<Vec<Trial>>> 
     json_type(data,'$.metadata.spec.acceptance') IS 'object' AS audit,
     json_extract(data,'$.metadata.accept.strategy') IS 'passed' AS audited,
     coalesce(json_extract(data,'$.metadata.spec.road.control'),'')!='' AS has_control,
-    json_extract(data,'$.metadata.attempts')>0 OR json_extract(data,'$.metadata.accept.spent') IS 1 AS retry,
+    json_extract(data,'$.metadata.attempts')>0 OR json_extract(data,'$.metadata.accept.spent') IS 1 OR coalesce(json_extract(data,'$.metadata.lead.status'),'')!='' AS retry,
     EXISTS (SELECT 1 FROM json_each(data,'$.metadata.accept.reports') r,json_each(r.value,'$.items') i WHERE json_extract(i.value,'$.status')='missing') AS gap,
     EXISTS (SELECT 1 FROM json_each(data,'$.metadata.picks') p WHERE json_extract(p.value,'$.cached')=1) AS replay,
     json_type(data,'$.metadata.spec.road.team') IS NOT 'object' AS solo,
-    json_extract(data,'$.metadata.spec.road.index') AS phase
+    json_extract(data,'$.metadata.spec.road.index') AS phase,
+    coalesce(json_extract(data,'$.metadata.lead.status'),'') AS lead,
+    coalesce(json_extract(data,'$.metadata.lead.suite'),'')=json_extract(data,'$.metadata.spec.road.control') AS control_failure
     FROM recent JOIN jobs j ON json_extract(data,'$.metadata.spec.road.id')=road
     LEFT JOIN evidence v ON v.job=j.id AND v.project=?1
     WHERE json_extract(data,'$.mode')='mission' AND json_extract(data,'$.project')=?1 ORDER BY j.rowid").map_err(err)?;
@@ -264,6 +275,8 @@ fn collect(e: &Engine, project: &str, exclude: &str) -> Res<Option<Vec<Trial>>> 
         a.gap = flag("gap")?;
         a.replay = flag("replay")?;
         a.solo = flag("solo")?;
+        a.lead = row.get("lead").map_err(err)?;
+        a.control_failure = !a.lead.is_empty() && flag("control_failure")?;
         let entry = maps.entry(row.get(0).map_err(err)?).or_default();
         entry.0 = row.get(1).map_err(err)?;
         a.retry |= entry.1.len() > row.get::<_, usize>("phase").map_err(err)?;
