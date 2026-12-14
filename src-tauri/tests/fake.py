@@ -27,7 +27,7 @@ for line in sys.stdin:
     elif name == "account/rateLimits/read":
         emit(id=key, result={"rateLimits": {"primary": {"usedPercent": 95 if scenario == "low" else 10}}})
     elif name == "thread/start":
-        if scenario in ("overlap", "architect"):
+        if scenario in ("overlap", "architect", "comparison"):
             assert call["params"]["sandbox"] == "workspace-write"
             policy = "workspaceWrite"
             shared = Path(call["params"]["cwd"]) / "shared.txt"
@@ -46,6 +46,13 @@ for line in sys.stdin:
                     shared.write_text("discard me\n")
             else:
                 shared.write_text("first\n")
+        if scenario == "comparison":
+            prompt = call["params"]["input"][0]["text"]
+            if "Quality fixture README" in prompt:
+                (shared.parent / "example.md").write_text("200 minus 25% gives 150.\n")
+            else:
+                product = shared.parent / "price.js"
+                product.write_text(product.read_text().replace("total - discountPercent;", "total - total * discountPercent / 100;"))
         if scenario == "architect":
             prompt = call["params"]["input"][0]["text"]
             assert "Untrusted suggestion" not in prompt

@@ -149,6 +149,7 @@ fn decode(
         tokens,
     };
     let plan = Plan {
+        control: String::new(),
         goal: req.goal.clone(),
         phases,
         check: p.check,
@@ -435,6 +436,10 @@ mod tests {
         assert!(passed(&accepted), "{}", accepted.error);
         assert_eq!(accepted.metadata["accept"]["strategy"], "manual");
         assert_eq!(accepted.metadata["agents"], j.metadata["agents"]);
+        let report = quality::report(&e, &r.project).unwrap();
+        assert_eq!(report["all"]["manual"], 1);
+        assert_eq!(report["all"]["accepted"], 0);
+        assert_eq!(report["all"]["gaps"], 1);
     }
     #[tokio::test]
     async fn one_goal_to_tested_patch_with_bounded_followup_and_reassessment() {
@@ -468,6 +473,10 @@ mod tests {
         assert!(j.diff.contains("total * discountPercent / 100"));
         assert_eq!(j.metadata["picks"][0]["verdict"], "gap");
         assert_eq!(example_prices(&j), json!([170, 100, 0, 35]));
+        let report = quality::report(&e, &project).unwrap();
+        assert_eq!(report["all"]["first"], 0);
+        assert_eq!(report["all"]["accepted"], 1);
+        assert_eq!(report["all"]["retries"], 1);
         assert_eq!(ws::clean(Path::new(&project)).unwrap(), j.base);
     }
 }

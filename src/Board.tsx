@@ -19,7 +19,13 @@ import {
 import { Rich, T } from "./Studio";
 
 export type Spec = {
-  road?: { id: string; index: number; count: number; deadline: number };
+  road?: {
+    id: string;
+    index: number;
+    count: number;
+    control?: string;
+    deadline: number;
+  };
   id: string;
   interval?: number;
   route?: Route;
@@ -46,6 +52,8 @@ export type Spec = {
 };
 export type Meta = {
   picks?: PickInfo[];
+  control_result?: string;
+  control_log?: string;
   adjusted?: Route;
   accept?: Progress;
   splits?: {
@@ -261,6 +269,22 @@ export function Board({
             new Date(board.spec.road.deadline).toLocaleTimeString()
           : board.spec.minutes + " min"}
       </div>
+      {board.control_result && (
+        <details open={board.control_result !== "passed"}>
+          <summary
+            className={board.control_result !== "passed" ? "warning" : ""}
+          >
+            {t("Итоговая проверка", "Final check")} · {board.spec.road?.control}{" "}
+            ·{" "}
+            {board.control_result === "passed"
+              ? "✓"
+              : board.control_result === "failed"
+                ? t("ошибка", "failed")
+                : t("не подтверждена", "unconfirmed")}
+          </summary>
+          <pre>{board.control_log}</pre>
+        </details>
+      )}
       {!!board.picks?.length && (
         <div className="director">
           <b>{t("Решения оркестратора", "Orchestrator decisions")}</b>

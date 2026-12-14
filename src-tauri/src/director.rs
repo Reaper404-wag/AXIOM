@@ -15,7 +15,10 @@ impl Team {
         let mut names = BTreeSet::new();
         if self.models.is_empty()
             || self.cap > 1_000_000_000
-            || !matches!(self.quality.as_str(), "economy" | "balanced" | "quality")
+            || !matches!(
+                self.quality.as_str(),
+                "auto" | "economy" | "balanced" | "quality"
+            )
             || self.models.iter().any(|m| {
                 !names.insert(m)
                     || !matches!(
@@ -45,6 +48,10 @@ pub struct Candidate {
     passed: i32,
     failed: i32,
     score: i32,
+    #[serde(default)]
+    gaps: i32,
+    #[serde(default)]
+    continuity: i32,
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Pick {
@@ -64,14 +71,18 @@ pub struct Pick {
 }
 type Scores = BTreeMap<(String, String), (i32, i32)>;
 pub struct History {
+    pub adjustments: BTreeMap<String, i32>,
     counts: Scores,
+    gaps: BTreeMap<(String, String), i32>,
     seen: BTreeSet<(String, String, String)>,
     learn: bool,
 }
 impl History {
     pub fn load(e: &Engine, path: &str) -> Res<Self> {
         let mut history = Self {
+            adjustments: Default::default(),
             counts: memory::outcomes(e, path)?,
+            gaps: BTreeMap::new(),
             seen: BTreeSet::new(),
             learn: false,
         };
@@ -100,12 +111,19 @@ impl History {
         }
         for p in picks.iter().rev() {
             if p.cached
-                || !matches!(p.verdict.as_str(), "passed" | "failed")
+                || !matches!(p.verdict.as_str(), "passed" | "failed" | "gap" | "control")
                 || p.after.is_empty()
                 || !self
                     .seen
                     .insert((p.after.clone(), p.model.clone(), p.kind.clone()))
             {
+                continue;
+            }
+            if matches!(p.verdict.as_str(), "gap" | "control") {
+                *self
+                    .gaps
+                    .entry((p.model.clone(), p.kind.clone()))
+                    .or_default() += 1;
                 continue;
             }
             let entry = self
@@ -129,6 +147,7 @@ pub struct Round<'a> {
     pub available: u64,
     pub keys: &'a Keys,
     pub history: &'a History,
+    pub previous: Option<(&'a str, bool)>,
     pub repair_from: Option<&'a str>,
     pub allow_cache: bool,
     pub remaining: usize,
@@ -172,6 +191,28 @@ impl Round<'_> {
             // influence even after hundreds of successful jobs.
             let evidence = (36 * (passed - 2 * failed) / (3 + passed + 2 * failed)).clamp(-30, 25);
             let mut score = router::preference(&self.team.quality, kind, model) + evidence;
+            let gaps = self
+                .history
+                .gaps
+                .get(&(model.clone(), kind.into()))
+                .copied()
+                .unwrap_or(0);
+            let mut continuity = 0;
+            if self.team.quality == "auto" {
+                // A missing requirement is weaker evidence than a failed test.
+                score -= 24 * gaps / (2 + gaps + passed);
+                if let Some((prior, stalled)) = self.previous.filter(|_| self.repair_from.is_none())
+                {
+                    if model == prior {
+                        continuity = if stalled {
+                            -55
+                        } else {
+                            14 + self.history.adjustments.get(model).copied().unwrap_or(0)
+                        };
+                        score += continuity;
+                    }
+                }
+            }
             if cached {
                 score += 100
             }
@@ -193,6 +234,8 @@ impl Round<'_> {
                 passed,
                 failed,
                 score,
+                gaps,
+                continuity,
             });
         }
         options.sort_by_key(|c| (std::cmp::Reverse(c.score), c.price, c.model.clone()));
@@ -243,6 +286,9 @@ impl Board {
             return Ok(());
         }
         let mut history = History::load(e, &j.project)?;
+        if history.learn {
+            history.adjustments.clone_from(&link.adjustments);
+        }
         history.include(&self.picks);
         let files = if let Some(t) = &fix {
             if link.files.contains(&t.path) {
@@ -253,7 +299,21 @@ impl Board {
         } else {
             link.files.as_slice()
         };
+        let prior;
+        let previous = if let Some(last) = self.picks.iter().rev().find(|p| p.verdict != "pending")
+        {
+            Some((last.model.as_str(), last.verdict == "unchanged"))
+        } else if team.quality == "auto" && !link.prior.is_empty() {
+            prior = e.get(&link.prior)?;
+            prior.metadata["picks"]
+                .as_array()
+                .and_then(|v| v.last())
+                .and_then(|p| Some((p["model"].as_str()?, p["verdict"] == "unchanged")))
+        } else {
+            None
+        };
         let mut pick = Round {
+            previous,
             project: &j.project,
             dir: Path::new(&j.work),
             goal: &self.spec.goal(),
@@ -275,6 +335,20 @@ impl Board {
             self.live[wave] = vec![pick.model.clone()];
         }
         self.picks.push(pick);
+        Ok(())
+    }
+    // Never blame a specific author for a combined, multi-step failure.
+    // Avoid replaying an edit only when it is the entire candidate patch.
+    pub(super) fn reject_control(&mut self, e: &Engine) -> Res<()> {
+        if self.spec.road.as_ref().is_some_and(|l| l.count == 1)
+            && self.picks.len() == 1
+            && !self.accept.spent
+        {
+            self.mark_gap(e, 0)?;
+            if self.picks[0].verdict == "gap" {
+                self.picks[0].verdict = "control".into();
+            }
+        }
         Ok(())
     }
     // A passing test run is weak evidence when the agreed outcome is missing.
@@ -345,6 +419,56 @@ impl Board {
 mod tests {
     use super::*;
     #[test]
+    fn auto_keeps_a_close_worker_then_responds_to_stalls_and_missed_goals() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("repo");
+        fs::create_dir(&root).unwrap();
+        ws::init(&root, true).unwrap();
+        let e = Engine::open(d.path().join("db")).unwrap();
+        let project = e.register(&root).unwrap();
+        let keys = Keys::from([("Claude".into(), "offline".into())]);
+        let team = Team {
+            models: vec!["Codex".into(), "Claude".into()],
+            quality: "auto".into(),
+            cap: 250000,
+            repair: false,
+        };
+        let files = vec!["price.js".into()];
+        let choose = |history: &History, previous, available| {
+            Round {
+                project: &project,
+                dir: &root,
+                goal: "discount",
+                team: &team,
+                files: &files,
+                available,
+                keys: &keys,
+                history,
+                repair_from: None,
+                allow_cache: true,
+                remaining: 1,
+                previous,
+            }
+            .rank(&e, 0, "Test price.js")
+            .unwrap()
+        };
+        let mut h = History::load(&e, &project).unwrap();
+        let mut pick = choose(&h, None, team.cap);
+        assert_eq!(pick.model, "Claude");
+        assert_eq!(choose(&h, Some(("Codex", false)), team.cap).model, "Codex");
+        assert_eq!(choose(&h, Some(("Claude", true)), team.cap).model, "Codex");
+        assert_eq!(choose(&h, Some(("Codex", true)), 0).model, "Codex");
+        pick.verdict = "gap".into();
+        for n in 1..=2 {
+            pick.after = n.to_string();
+            h.include(&[pick.clone(), pick.clone()]);
+        }
+        let next = choose(&h, None, team.cap);
+        assert_eq!(next.model, "Codex");
+        assert_eq!(next.options[1].gaps, 2);
+        assert_eq!(next.options[1].failed, 0);
+    }
+    #[test]
     fn verified_history_changes_a_pick_and_respects_forgetting() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("repo");
@@ -365,6 +489,7 @@ mod tests {
         let files = vec!["price.js".into()];
         let choose = |e: &Engine, history: &History, repair_from: Option<&str>| {
             Round {
+                previous: None,
                 project: &project,
                 dir: &root,
                 goal: "Test price",

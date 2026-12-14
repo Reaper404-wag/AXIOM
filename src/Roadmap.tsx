@@ -1,3 +1,4 @@
+import { Quality } from "./Quality";
 import { Architect, type Design } from "./Architect";
 import {
   DirectorSettings,
@@ -29,6 +30,7 @@ export type Plan = {
   minutes: number;
   reserve: number;
   check: string;
+  control?: string;
 };
 type Road = {
   id: string;
@@ -154,7 +156,9 @@ export function Roadmap({
     }
   }
   function change(p: Partial<Plan>) {
-    edit({ ...plan, ...p });
+    const next = { ...plan, ...p };
+    if (next.check === next.control) delete next.control;
+    edit(next);
     predict(undefined);
     consent(false);
     setRetry(false);
@@ -218,6 +222,7 @@ export function Roadmap({
     !plan.phases.some((p) => p.title || p.steps);
   return (
     <section className="road">
+      {!creating && <Quality key={path} path={path} t={t} />}
       {!creating && (
         <>
           <div className="row">
@@ -236,8 +241,9 @@ export function Roadmap({
         <>
           <b>{plan.goal}</b>
           <small>
-            HEAD · {road?.base.slice(0, 8)} · {plan.check} ·{" "}
-            {t("Резерв", "Reserve")} {plan.reserve}%
+            HEAD · {road?.base.slice(0, 8)} · {plan.check}{" "}
+            {plan.control && "→ " + plan.control} · {t("Резерв", "Reserve")}{" "}
+            {plan.reserve}%
           </small>
         </>
       ) : (
@@ -534,6 +540,43 @@ export function Roadmap({
                   />
                 </label>
               </div>
+              <label>
+                {t(
+                  "Итоговая проверка общего патча",
+                  "Final check of the combined patch",
+                )}
+                <select
+                  disabled={busy}
+                  value={plan.control || ""}
+                  onChange={(e) =>
+                    change({ control: e.target.value || undefined })
+                  }
+                >
+                  <option value="">
+                    {t("Без второго набора тестов", "No second suite")}
+                  </option>
+                  {Object.entries({
+                    node: "node --test",
+                    python: "python -m unittest discover",
+                    cargo: "cargo test --offline",
+                    npm: "npm test",
+                  })
+                    .filter(([id]) => id !== plan.check)
+                    .map(([id, label]) => (
+                      <option key={id} value={id}>
+                        {label}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              {plan.control && (
+                <small>
+                  {t(
+                    "Выберите отдельные тесты проекта. Ошибка остановит выдачу патча даже при ручной приёмке. Убедитесь, что команды проверяют разные сценарии.",
+                    "Choose separate project tests. Failure blocks the patch even after manual acceptance. Check that the commands cover different scenarios.",
+                  )}
+                </small>
+              )}
               {copy && (
                 <p className="warning">
                   {t(
@@ -586,6 +629,16 @@ export function Roadmap({
               </button>
               {forecast && (
                 <article className="director">
+                  <b>
+                    {new Set(forecast.assignments.map((x) => x.pick.model))
+                      .size === 1
+                      ? t("Один исполнитель", "Solo worker")
+                      : t("Команда", "Team")}{" "}
+                    ·{" "}
+                    {Array.from(
+                      new Set(forecast.assignments.map((x) => x.pick.model)),
+                    ).join(" + ")}
+                  </b>
                   <b>
                     {t("Оценка API", "API estimate")} · {usd(forecast.estimate)}{" "}
                     / {usd(forecast.available)}

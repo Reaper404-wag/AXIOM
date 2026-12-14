@@ -57,13 +57,18 @@ function RecordCard({
     [remove, ask] = useState(false);
   const status: Record<string, string> = {
     failed: t("Ошибка", "Failed"),
+    gap: t("Не прошла приёмку", "Acceptance gap"),
     verified: t("Проверено", "Checked"),
     applied: t("Применено", "Applied"),
   };
   return (
     <details className="record">
       <summary>
-        <span className={row.outcome === "failed" ? "failed" : ""}>
+        <span
+          className={
+            row.outcome === "failed" || row.outcome === "gap" ? "failed" : ""
+          }
+        >
           {row.pinned && <Pin />}
           {status[row.outcome]} ·{" "}
           {row.check === "git" ? t("формат Git", "Git format") : row.check}

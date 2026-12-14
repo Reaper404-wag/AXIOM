@@ -22,6 +22,8 @@ export type PickInfo = {
     model: string;
     price: number;
     score: number;
+    gaps?: number;
+    continuity?: number;
     passed: number;
     failed: number;
     cached: boolean;
@@ -71,7 +73,7 @@ export function DirectorSettings({
                   ? null
                   : {
                       models: ["Codex"],
-                      quality: "balanced",
+                      quality: "auto",
                       repair: false,
                       cap: 250000,
                     },
@@ -119,6 +121,9 @@ export function DirectorSettings({
                 value={team.quality}
                 onChange={(e) => change({ ...team, quality: e.target.value })}
               >
+                <option value="auto">
+                  {t("Авто · один или команда", "Auto · solo or team")}
+                </option>
                 <option value="balanced">{t("Баланс", "Balanced")}</option>
                 <option value="economy">
                   {t("Экономия API", "API savings")}
@@ -141,6 +146,14 @@ export function DirectorSettings({
               />
             </label>
           </div>
+          {team.quality === "auto" && (
+            <small>
+              {t(
+                "Авто сохраняет исполнителя, если оценки близки. Пропущенные требования снижают оценку. После шага без изменений приоритет получает другой участник.",
+                "Auto keeps the current worker on close scores. Missed requirements lower the score. A step without edits favors switching workers.",
+              )}
+            </small>
+          )}
           <label className="consent">
             <input
               type="checkbox"
@@ -200,6 +213,7 @@ export function Choices({
     failed: t("ошибка тестов", "tests failed"),
     format: t("формат в порядке", "format OK"),
     invalid: t("ошибка формата", "format failed"),
+    control: t("ошибка итоговой проверки", "final check failed"),
     gap: t("пробел при приёмке", "acceptance gap"),
     unrated: t("без оценки", "unrated"),
     unchanged: t("без изменений", "unchanged"),
@@ -233,10 +247,25 @@ export function Choices({
               <strong>{o.model}</strong>
               <span>
                 ✓ {o.passed} · × {o.failed}
+                {!!o.gaps && (
+                  <>
+                    {" "}
+                    · {t("пробелы", "gaps")} {o.gaps}
+                  </>
+                )}
               </span>
               <div className="grow" />
               <span>
                 {o.score} {t("балл.", "pts")}
+                {!!o.continuity && o.continuity > 0 && o.continuity !== 14 && (
+                  <small>
+                    {t(" · по парным сравнениям", " · matched history")}
+                  </small>
+                )}
+                {!!o.continuity &&
+                  (o.continuity > 0
+                    ? t(" (сохранить +", " (keep +") + o.continuity + ")"
+                    : t(" (простой −55)", " (idle −55)"))}
               </span>
               <span className={o.price > p.available ? "warning" : ""}>
                 {o.price > p.available

@@ -30,6 +30,8 @@ impl Phase {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    control: String,
     #[serde(default)]
     design: Option<architect::Design>,
     #[serde(default)]
@@ -51,6 +53,12 @@ pub struct Road {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Link {
+    #[serde(skip)]
+    pub adjustments: std::collections::BTreeMap<String, i32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub control: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub comparison: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<Team>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -68,6 +76,14 @@ pub struct Link {
 }
 impl Plan {
     fn validate(&self) -> Res<()> {
+        if !self.control.is_empty()
+            && (self.control == self.check
+                || !matches!(self.control.as_str(), "node" | "cargo" | "npm" | "python"))
+        {
+            return Err(
+                "Для финала выберите другой набор тестов / Choose another final suite".into(),
+            );
+        }
         if !(1..=12).contains(&self.phases.len())
             || self.goal.trim().is_empty()
             || self.goal.len() > 4000
@@ -131,6 +147,7 @@ impl Plan {
 pub fn init(db: &Connection) -> Res<Option<String>> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS designs(project TEXT PRIMARY KEY, binding TEXT NOT NULL,data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS roads(id TEXT PRIMARY KEY,project TEXT UNIQUE NOT NULL,data TEXT NOT NULL, armed INTEGER NOT NULL DEFAULT 0, halted INTEGER NOT NULL DEFAULT 0);
+    CREATE INDEX IF NOT EXISTS project_roads ON jobs(json_extract(data,'$.project'),json_extract(data,'$.metadata.spec.road.id')) WHERE json_extract(data,'$.mode')='mission' AND json_extract(data,'$.metadata.spec.road.id') IS NOT NULL;
     CREATE INDEX IF NOT EXISTS job_road ON jobs(json_extract(data,'$.metadata.spec.road.id')) WHERE json_extract(data,'$.mode')='mission';").map_err(err)?;
     db.query_row(
         "SELECT id FROM roads WHERE armed=1 AND halted=0 LIMIT 1",
@@ -384,7 +401,26 @@ impl Road {
         }
         let phase = &self.plan.phases[index];
         let team = self.plan.team.clone();
+        // A comparison changes only the assigned providers. Keep limits, strategy,
+        // test configuration, project rules and input revision in the cohort.
+        let mut comparable = self.plan.clone();
+        if let Some(team) = &mut comparable.team {
+            team.models.clear();
+        }
+        if let Some(design) = &mut comparable.design {
+            design.tokens = 0;
+        }
         let link = Link {
+            adjustments: match &team {
+                Some(t) => quality::adjustments(e, &self.project, &self.id, t)?,
+                None => Default::default(),
+            },
+            comparison: if memory::enabled(&e.db.lock().unwrap(), &self.project)? {
+                editor::digest(json!([self.base, self.policy, comparable]).to_string())
+            } else {
+                String::new()
+            },
+            control: self.plan.control.clone(),
             future: self
                 .plan
                 .phases
@@ -580,13 +616,15 @@ fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {
     let dir = Path::new(&road.project);
     ws::clean(dir)?;
     check_files(e, &road.project, &road.plan)?;
-    let history = History::load(e, &road.project)?;
+    let mut history = History::load(e, &road.project)?;
+    history.adjustments = quality::adjustments(e, &road.project, &road.id, team)?;
     let rules = decisions::rules(e, &road.project)?;
     let mut available = budget.saturating_sub(advisors::used(e)?).min(team.cap);
     let initial = available;
     let mut picks = vec![];
     let mut touched = std::collections::BTreeSet::new();
     let mut full = false;
+    let mut previous: Option<String> = None;
     let mut remaining = road
         .plan
         .phases
@@ -602,6 +640,7 @@ fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {
         for (wave, group) in mission::waves(&phase.steps, false)?.iter().enumerate() {
             let allow_cache = !full && !files.iter().any(|name| touched.contains(name));
             let pick = Round {
+                previous: previous.as_deref().map(|name| (name, false)),
                 project: &road.project,
                 dir,
                 goal: &goal,
@@ -615,6 +654,7 @@ fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {
                 remaining,
             }
             .rank(e, wave, &group[0])?;
+            previous = Some(pick.model.clone());
             full |= pick.model == "Codex";
             touched.extend(files.iter().cloned());
             available = available.saturating_sub(pick.price);
@@ -644,6 +684,7 @@ mod tests {
         let e = Engine::open(tmp.path().join("db")).unwrap();
         let path = e.register(&dir).unwrap();
         let plan = Plan {
+            control: String::new(),
             design: None,
             team: None,
             goal: "Preserve prior edits".into(),
@@ -847,6 +888,162 @@ mod tests {
             ("Claude".into(), "fixture-key".into()),
             ("Gemini".into(), "fixture-key".into()),
         ])
+    }
+
+    fn add_control(root: &Path) {
+        fs::write(root.join("price.test.mjs"),r#"import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const src = readFileSync('price.js', 'utf8');
+const {price} = await import('data:text/javascript,'+encodeURIComponent(src));
+test('discount',()=>assert.deepEqual([price(200,15), price(100,0),price(300,100),price(40,12.5)],[170,100,0,35]));
+"#).unwrap();
+        ws::git(root, &["add", "price.test.mjs"]).unwrap();
+        ws::git(
+            root,
+            &[
+                "-c",
+                "user.name=AXIOM",
+                "-c",
+                "user.email=local@axiom.invalid",
+                "commit",
+                "--no-gpg-sign",
+                "-m",
+                "control",
+            ],
+        )
+        .unwrap();
+    }
+    #[tokio::test]
+    async fn matched_solo_codex_claude_and_team_run_identical_tests() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, r) = setup(&tmp);
+        let root = Path::new(&r.project);
+        mission::tests::price_suite(root, false);
+        add_control(root);
+        let base = ws::clean(root).unwrap();
+        let mut r = coordinated(&e, r);
+        let mut plan = r.plan.clone();
+        plan.phases[0].steps = "Quality fixture price.js".into();
+        plan.phases[1].steps = "Quality fixture README example.md".into();
+        plan.check = "python".into();
+        plan.control = "node".into();
+        plan.team.as_mut().unwrap().quality = "auto".into();
+        for pool in [vec!["Codex"], vec!["Claude"], vec!["Codex", "Gemini"]] {
+            e.db.lock()
+                .unwrap()
+                .execute("DELETE FROM reviews", [])
+                .unwrap();
+            if pool.len() > 1 {
+                // A successful Claude documentation job now outweighs the
+                // default preference for handing this small step to Gemini.
+                plan.team.as_mut().unwrap().models = vec!["Claude".into(), "Gemini".into()];
+                let warm = keep(&e, r.project, plan.clone(), r.id).unwrap();
+                let quote = preview(&e, &warm, &offline(), 250000).unwrap();
+                assert_eq!(quote["assignments"][1]["pick"]["model"], "Claude");
+                r = warm;
+            }
+            plan.team.as_mut().unwrap().models = pool.iter().map(|m| m.to_string()).collect();
+            r = keep(&e, r.project, plan.clone(), r.id).unwrap();
+            let forecast = preview(&e, &r, &offline(), 250000).unwrap();
+            r.prepare(&e, false, false).unwrap();
+            for ix in 0..2 {
+                let mut spec = r.next(&e, false).unwrap().unwrap();
+                spec.budget = 250000;
+                let model = pool[ix.min(pool.len() - 1)];
+                assert_eq!(forecast["assignments"][ix]["pick"]["model"], model);
+                let mut keys = offline();
+                let mock = if model != "Codex" {
+                    let (key, server) = mission::tests::fixture(model == "Gemini");
+                    keys.insert(model.into(), key);
+                    Some(server)
+                } else {
+                    None
+                };
+                let id = mission::begin(&e, spec, keys).await.unwrap();
+                let j = e.get(&id).unwrap();
+                assert!(passed(&j), "{}: {}", model, j.error);
+                assert_eq!(j.metadata["picks"][0]["model"], model);
+                if let Some(server) = mock {
+                    server.join().unwrap();
+                }
+                if ix == 1 {
+                    assert_eq!(
+                        j.metadata["control_result"], "passed",
+                        "{}",
+                        j.metadata["control_log"]
+                    );
+                    assert!(j.diff.contains("example.md"));
+                }
+            }
+        }
+        let report = quality::report(&e, &r.project).unwrap();
+        assert_eq!(report["all"]["maps"], 3, "{report}");
+        assert_eq!(report["all"]["controlled"], 3);
+        assert_eq!(report["all"]["first"], 3);
+        assert_eq!(report["pairs"], 1);
+        for key in ["Claude", "Codex"] {
+            assert_eq!(report["matched"][key]["solo"]["accepted"], 1);
+            assert_eq!(report["matched"][key]["team"]["accepted"], 1);
+        }
+        assert_eq!(report["all"]["spent"], advisors::used(&e).unwrap());
+        assert_eq!(ws::clean(Path::new(&r.project)).unwrap(), base);
+        let q = report.to_string();
+        assert!(!q.contains("price.js") && !q.contains("fixture-key"));
+        let db = e.db.lock().unwrap();
+        db.execute("UPDATE evidence SET hidden=1 WHERE job=(SELECT job FROM evidence ORDER BY rowid DESC LIMIT 1)",[]).unwrap();
+        drop(db);
+        let hidden = quality::report(&e, &r.project).unwrap();
+        assert_eq!(hidden["pairs"], 0);
+        assert_eq!(hidden["all"]["maps"], 2);
+    }
+
+    #[tokio::test]
+    async fn control_blocks_wrong_patch_after_passing_tests_and_manual_acceptance() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, mut r) = setup(&tmp);
+        mission::tests::price_suite(Path::new(&r.project), false);
+        add_control(Path::new(&r.project));
+        r.plan.phases.truncate(1);
+        r.plan.phases[0].steps = "Architect fixture price.js".into();
+        r.plan.check = "python".into();
+        r.plan.control = "python".into();
+        assert!(r.plan.validate().is_err());
+        r.plan.control = "node --eval".into();
+        assert!(r.plan.validate().is_err());
+        r.plan.control = "node".into();
+        r.plan.design = Some(architect::Design {
+            summary: "Discount".into(),
+            criteria: vec!["Apply the percentage".into()],
+            correct: false,
+            base: ws::clean(Path::new(&r.project)).unwrap(),
+            policy: policy(&e, &r.project).unwrap(),
+            tokens: 0,
+        });
+        r = keep(&e, r.project, r.plan, r.id).unwrap();
+        let first = run(&e, &r.id, false, false, None).await.unwrap();
+        let key = e.get(&first).unwrap().metadata["accept"]["pending"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let id = launch_inner(&e, &r.id, false, false, None, Some(key), &Keys::new(), 0)
+            .await
+            .unwrap();
+        let j = e.get(&id).unwrap();
+        assert_eq!(j.metadata["accept"]["strategy"], "manual");
+        assert_eq!(
+            j.metadata["control_result"], "failed",
+            "{}",
+            j.metadata["control_log"]
+        );
+        assert_eq!(j.stage, "paused");
+        assert!(!passed(&j));
+        let report = quality::report(&e, &r.project).unwrap();
+        assert_eq!(report["all"]["maps"], 1);
+        assert_eq!(report["all"]["retries"], 1);
+        assert_eq!(report["all"]["caught"], 1);
+        assert_eq!(report["all"]["accepted"], 0);
+        assert_eq!(report["all"]["per_result"], Value::Null);
     }
 
     #[tokio::test]

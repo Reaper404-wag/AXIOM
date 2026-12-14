@@ -101,6 +101,8 @@ struct Board {
     sent_bytes: u64,
     verification: String,
     approved: bool,
+    control_result: String,
+    control_log: String,
     gates: Vec<Gate>,
     verified: usize,
     safe_id: String,
@@ -1215,6 +1217,9 @@ async fn execute(
                 return Err("Пауза после проверки / Paused at checkpoint".into());
             }
         }
+        if b.idle >= 2 && (b.spec.interval > 0 || b.spec.graph) {
+            return Err("Два этапа без изменений / Two stages without progress".into());
+        }
         if at_end {
             break;
         }
@@ -1228,9 +1233,6 @@ async fn execute(
         batch(e, j, b, tasks, &stop, keys, None).await?;
         if editor::digest(&j.diff) == before {
             b.idle += 1;
-            if b.idle >= 2 && (b.spec.interval > 0 || b.spec.graph) {
-                return Err("Два этапа без изменений / Two stages without progress".into());
-            }
         } else {
             b.idle = 0
         }
@@ -1245,6 +1247,40 @@ async fn execute(
         return Err("Миссия не изменила патч / No progress in mission".into());
     }
     acceptance::run(e, j, b, keys, &mut stop).await?;
+    if let Some(link) = &b.spec.road {
+        if link.index + 1 == link.count && !link.control.is_empty() {
+            let suite = link.control.clone();
+            let dir = Path::new(&j.work).to_owned();
+            b.control_result = "blocked".into();
+            b.persist(e, j, "verifying")?;
+            if *stop.borrow() {
+                return Err("Stopped".into());
+            }
+            if combined_patch(&dir, j, b)? != j.diff {
+                return Err("Worktree changed".into());
+            }
+            let (ok, log) = verify(&dir, &suite, &mut stop).await?;
+            b.control_log = log;
+            if *stop.borrow() {
+                return Err("Stopped".into());
+            }
+            if combined_patch(&dir, j, b)? != j.diff {
+                return Err("Контроль изменил файлы / Control modified files".into());
+            }
+            if !ok {
+                let reason = memory::symptom(&b.control_log);
+                if matches!(reason, "assertion" | "types" | "syntax") {
+                    b.control_result = "failed".into();
+                    b.reject_control(e)?;
+                }
+                return Err(format!(
+                    "Итоговая проверка не пройдена / Final check did not pass · {suite} · {reason}"
+                ));
+            }
+            b.control_result = "passed".into();
+            b.log(format!("✓ {} · итоговая проверка / final check", suite));
+        }
+    }
     if !b.spec.reviewer.is_empty() && !b.spec.demo {
         peer::review(e, j, b, keys, &mut stop).await?;
     }
@@ -2684,8 +2720,13 @@ pub(crate) mod tests {
                 json!({"usageMetadata":{"promptTokenCount":1000,"totalTokenCount":1100},"candidates":[{"content":{"parts":[{"text":text.to_string()}]}}]})
             }else{
                 let body=req["messages"][0]["content"].as_str().unwrap();
-                assert!(body.contains("price.js") && !body.contains("example.md"));
-                let text=json!({"summary":"fixed","edits":[{"path":"price.js","find":"total - discountPercent;","replace":"total - total * discountPercent / 100;"}]});
+                let text=if body.contains("Quality fixture README"){
+                    assert!(body.contains("example.md") && !body.contains("price.js"));
+                    json!({"summary":"documented","edits":[{"path":"example.md","find":null,"replace":"200 minus 25% gives 150.\n"}]})
+                } else {
+                    assert!(body.contains("price.js") && !body.contains("example.md"));
+                    json!({"summary":"fixed","edits":[{"path":"price.js","find":"total - discountPercent;","replace":"total - total * discountPercent / 100;"}]})
+                };
                 json!({"usage":{"input_tokens":100,"output_tokens":20},"content":[{"text":text.to_string()}]})
             }.to_string();
             write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",reply.len(),reply).unwrap();

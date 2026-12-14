@@ -13,6 +13,7 @@ mod graph;
 mod memory;
 mod mission;
 mod providers;
+mod quality;
 mod roadmap;
 mod router;
 mod workspace;
@@ -583,6 +584,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            quality::team_quality,
             roadmap::architect::architect_plan,
             roadmap::road_preview,roadmap::road_save,roadmap::road_get,roadmap::road_pending,roadmap::road_run,
             editor_dirty,

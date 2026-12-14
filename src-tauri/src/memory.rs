@@ -129,7 +129,7 @@ pub fn record(db: &Connection, j: &Job) -> Res<()> {
     }
     if j.stage == "reverted" {
         db.execute(
-            "DELETE FROM evidence WHERE project=? AND job=?",
+            "DELETE FROM evidence WHERE project=? AND job=? AND hidden=0",
             params![j.project, j.id],
         )
         .map_err(err)?;
@@ -148,6 +148,15 @@ pub fn record(db: &Connection, j: &Job) -> Res<()> {
         "applied" if approved => "applied",
         "ready" | "reviewed" if approved => "verified",
         "paused" if j.metadata["check_failed"] == true => "failed",
+        "paused"
+            if j.metadata["spec"]["road"]["team"].is_object()
+                && j.metadata["picks"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|v| v["verdict"] == "gap" || v["verdict"] == "control")
+                }) =>
+        {
+            "gap"
+        }
         _ => return Ok(()),
     };
     if j.diff.is_empty() {
