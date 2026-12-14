@@ -35,6 +35,12 @@ export type Plan = {
   lead?: boolean;
 };
 type Road = {
+  batch?: {
+    ids: number[];
+    base: string;
+    retired: boolean;
+    regression: boolean;
+  };
   id: string;
   project: string;
   plan: Plan;
@@ -74,7 +80,8 @@ export function Roadmap({
   excerpt,
   initial,
   source,
-}: Props) {
+  showCycle,
+}: Props & { showCycle: () => void }) {
   const [data, setData] = useState<Snapshot | null>(),
     [busy, wait] = useState(false),
     [manual, expand] = useState(false),
@@ -99,7 +106,11 @@ export function Roadmap({
       .then((v) => {
         if (!live) return;
         setData(v);
-        if (v && initial === "architect") {
+        if (
+          v &&
+          initial === "architect" &&
+          (!v.road.batch || v.road.batch.retired)
+        ) {
           if (goal.trim() && goal.trim() !== v.road.plan.goal.trim())
             setCopy(true);
           else edit(v.road.plan);
@@ -119,7 +130,8 @@ export function Roadmap({
   if (data === undefined) return <p>{error || t("Загрузка…", "Loading…")}</p>;
   const road = data?.road,
     jobs = copy ? [] : data?.jobs || [],
-    frozen = !!road?.base && !copy,
+    batch = !copy ? road?.batch : undefined,
+    frozen = (!!road?.base || !!batch) && !copy,
     saved = !copy && road && JSON.stringify(road.plan) === JSON.stringify(plan),
     count = plan.phases.reduce((n, p) => n + lines(p.steps), 0),
     latest = (i: number) => jobs.filter((j) => j.index === i).at(-1),
@@ -229,6 +241,38 @@ export function Roadmap({
     !plan.phases.some((p) => p.title || p.steps);
   return (
     <section className="road">
+      {batch && (
+        <article className="director">
+          <div className="row">
+            <b>
+              {t("Цикл проекта", "Project cycle")} ·{" "}
+              {batch.ids.map((id) => "#" + id).join(" → ")}
+            </b>
+            <div className="grow" />
+            <button onClick={showCycle}>{t("К очереди", "Backlog")}</button>
+          </div>
+          <small>
+            {batch.retired
+              ? t(
+                  "Этап закрыт. Следующий план доступен в очереди.",
+                  "Batch closed. See the backlog for the next plan.",
+                )
+              : t(
+                  "После проверки примените патч, сохраните его отдельным коммитом и откройте цикл. AXIOM сверит изменения и обновит очередь.",
+                  "Apply the reviewed patch, commit it separately, then open the project cycle to verify delivery and refresh the backlog.",
+                )}
+          </small>
+          {!!plan.control && (
+            <small>
+              {t(
+                "Дополнительные тесты после каждой миссии",
+                "Regression suite after every mission",
+              )}{" "}
+              · {plan.control}
+            </small>
+          )}
+        </article>
+      )}
       {!creating && <Quality key={path} path={path} t={t} />}
       {!creating && (
         <>
@@ -248,7 +292,7 @@ export function Roadmap({
         <>
           <b>{plan.goal}</b>
           <small>
-            HEAD · {road?.base.slice(0, 8)} · {plan.check}{" "}
+            HEAD · {(road?.base || batch?.base)?.slice(0, 8)} · {plan.check}{" "}
             {plan.control && "→ " + plan.control} · {t("Резерв", "Reserve")}{" "}
             {plan.reserve}%
           </small>
@@ -667,7 +711,7 @@ export function Roadmap({
               )}
             </>
           )}
-          {saved && team && !frozen && (
+          {saved && team && !road?.base && !batch?.retired && (
             <>
               <button disabled={busy || missing} onClick={preview}>
                 {t(
@@ -712,7 +756,7 @@ export function Roadmap({
               <ArrowRight />
             </button>
           )}
-          {((saved && road) || quick) && !finished && (
+          {((saved && road) || quick) && !finished && !batch?.retired && (
             <>
               <small>
                 {quick
@@ -866,14 +910,14 @@ export function Roadmap({
                   ? t("Сохранить и запустить", "Save and run")
                   : retry
                     ? t("Повторить миссию", "Restart mission")
-                    : frozen
+                    : road?.base
                       ? t("Продолжить", "Continue")
                       : t("Запустить карту", "Run roadmap")}{" "}
                 · {plan.minutes} {t("мин", "min")} · API {usd(team?.cap || 0)}
               </button>
             </>
           )}
-          {frozen && (
+          {frozen && (!batch || batch.retired) && (
             <button
               onClick={() => {
                 setCopy(true);

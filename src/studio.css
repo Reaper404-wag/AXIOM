@@ -1189,3 +1189,48 @@ aside .scroll {
   width: 100%;
   min-height: 84px;
 }
+
+.cycle .row {
+  flex-wrap: wrap;
+}
+.cycle .cycle-item {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+}
+.cycle .cycle-item summary {
+  margin: 0;
+  padding: 12px;
+  line-height: 1.55;
+}
+.cycle .cycle-item strong {
+  color: var(--lav);
+  font: 13px monospace;
+}
+.cycle .cycle-item[open] > summary {
+  border-bottom: 1px solid var(--line);
+  color: #e4e6ed;
+}
+.cycle fieldset {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.cycle fieldset button {
+  justify-self: start;
+}
+.cycle .cycle-done {
+  color: #7ad1ac;
+}
+.cycle .formgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+.cycle article .consent input {
+  flex: none;
+}

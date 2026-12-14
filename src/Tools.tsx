@@ -1,3 +1,4 @@
+import { ProjectCycle } from "./Cycle";
 import { Roadmap } from "./Roadmap";
 import { ReviewConsent, ReviewSettings } from "./Teamwork";
 import { Experience, Cadence, RecoverySettings } from "./Continuity";
@@ -117,6 +118,8 @@ export type Props = {
 };
 export function Tools(p: Props) {
   const { t, path, keys, change, close, submit } = p;
+  const [roadVersion, refreshRoad] = useState(0),
+    [cycleOpened, visitCycle] = useState(p.initial === "cycle");
   const [roadOpened, visitRoad] = useState(
     ["road", "architect"].includes(p.initial),
   );
@@ -178,6 +181,7 @@ export function Tools(p: Props) {
   const titles: Record<string, string> = {
     mission: t("Миссия", "Mission"),
     road: t("Карта проекта", "Roadmap"),
+    cycle: t("Цикл проекта", "Project cycle"),
     router: t("Автоподбор", "Auto team"),
     council: t("Совет", "Council"),
     context: t("Знания", "Knowledge"),
@@ -384,11 +388,14 @@ export function Tools(p: Props) {
               onClick={() => {
                 fail("");
                 if (v === "road") visitRoad(true);
+                if (v === "cycle") visitCycle(true);
                 go(v);
                 agree(false);
               }}
             >
-              {v === "road" ? (
+              {v === "cycle" ? (
+                <RefreshCw />
+              ) : v === "road" ? (
                 <GitBranch />
               ) : v === "router" ? (
                 <Layers />
@@ -424,7 +431,29 @@ export function Tools(p: Props) {
           <div className="scroll toolkit">
             {roadOpened && (
               <div hidden={tab !== "road"}>
-                <Roadmap key={p.path} {...p} />
+                <Roadmap
+                  key={p.path + roadVersion}
+                  {...p}
+                  initial={roadVersion ? "road" : p.initial}
+                  showCycle={() => {
+                    visitCycle(true);
+                    go("cycle");
+                  }}
+                />
+              </div>
+            )}
+            {cycleOpened && (
+              <div hidden={tab !== "cycle"}>
+                <ProjectCycle
+                  visible={tab === "cycle"}
+                  key={path}
+                  {...p}
+                  changed={() => refreshRoad((v) => v + 1)}
+                  showRoad={() => {
+                    visitRoad(true);
+                    go("road");
+                  }}
+                />
               </div>
             )}
             {tab === "router" && (

@@ -45,6 +45,7 @@ export function DirectorSettings({
   busy,
   spent,
   held,
+  cycle = false,
 }: {
   t: T;
   team?: Team | null;
@@ -54,6 +55,7 @@ export function DirectorSettings({
   busy: boolean;
   spent: number;
   held: number;
+  cycle?: boolean;
 }) {
   if (locked && !team) return null;
   const disabled = locked || busy;
@@ -132,7 +134,9 @@ export function DirectorSettings({
               </select>
             </label>
             <label>
-              {t("Лимит API на всю карту, $", "Roadmap API cap, $")}
+              {cycle
+                ? t("Общий лимит API на цикл, $", "Project cycle API cap, $")
+                : t("Лимит API на всю карту, $", "Roadmap API cap, $")}
               <input
                 type="number"
                 disabled={disabled}

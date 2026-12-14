@@ -473,6 +473,7 @@ async fn review(
     {
         return Err("Review unavailable".into());
     }
+    let limit = roadmap::cycle::review_limit(&state, &j, limit)?;
     let body = providers::payload(&j.task, &j.diff);
     let model = model.unwrap_or_else(|| "Claude".into());
     j.error.clear();
@@ -523,6 +524,7 @@ async fn apply(state: State<'_, Engine>, id: String) -> Res<()> {
     {
         return Err("Review required".into());
     }
+    roadmap::cycle::allow_apply(&state, &j)?;
     decisions::check(&state, &j.project, &j.diff)?;
     j.endings = editor::endings(Path::new(&j.project), &j.diff);
     j.stage = "applying".into();
@@ -585,7 +587,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quality::team_quality,
-            roadmap::architect::architect_plan,
+            roadmap::architect::architect_plan,roadmap::cycle::project_cycle,
             roadmap::road_preview,roadmap::road_save,roadmap::road_get,roadmap::road_pending,roadmap::road_run,
             editor_dirty,
             choose,

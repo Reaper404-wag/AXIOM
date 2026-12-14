@@ -109,6 +109,10 @@ for line in sys.stdin:
                     "missions": [{"title": "Pricing", "after": [], "files": ["price.js"],
                                   "steps": ["Architect fixture price.js"]}]
                 })
+                if "Project lifecycle mode" in prompt:
+                    plan = json.loads(text)
+                    plan["missions"][0]["meta"] = {"kind":"feature","priority":1,"criterion":"Apply the percentage"}
+                    text = json.dumps(plan)
             if prompt.startswith("Evaluate the tested patch"):
                 assert call["params"]["input"][0]["type"] == "text"
                 assert "Apply the percentage" in prompt

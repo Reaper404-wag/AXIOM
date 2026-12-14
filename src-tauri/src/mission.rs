@@ -1301,7 +1301,7 @@ async fn execute(
     loop {
         acceptance::run(e, j, b, keys, &mut stop).await?;
         if let Some(link) = &b.spec.road {
-            if link.index + 1 == link.count && !link.control.is_empty() {
+            if (link.cycle || link.index + 1 == link.count) && !link.control.is_empty() {
                 let suite = link.control.clone();
                 let dir = Path::new(&j.work).to_owned();
                 b.control_result = "blocked".into();

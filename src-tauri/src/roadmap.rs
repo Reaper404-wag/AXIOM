@@ -3,6 +3,8 @@
 use super::*;
 #[path = "architect.rs"]
 pub mod architect;
+#[path = "cycle.rs"]
+pub mod cycle;
 use mission::{
     director::{History, Round, Team},
     Keys,
@@ -11,6 +13,8 @@ use rusqlite::OptionalExtension;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Phase {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    meta: Option<cycle::Meta>,
     #[serde(default)]
     after: Vec<usize>,
     #[serde(default)]
@@ -46,6 +50,8 @@ pub struct Plan {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Road {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    batch: Option<cycle::Batch>,
     id: String,
     project: String,
     plan: Plan,
@@ -55,6 +61,8 @@ pub struct Road {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Link {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cycle: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lead: bool,
     #[serde(skip)]
@@ -153,6 +161,7 @@ impl Plan {
 }
 pub fn init(db: &Connection) -> Res<Option<String>> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS designs(project TEXT PRIMARY KEY, binding TEXT NOT NULL,data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS cycles(project TEXT PRIMARY KEY,data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS roads(id TEXT PRIMARY KEY,project TEXT UNIQUE NOT NULL,data TEXT NOT NULL, armed INTEGER NOT NULL DEFAULT 0, halted INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS project_roads ON jobs(json_extract(data,'$.project'),json_extract(data,'$.metadata.spec.road.id')) WHERE json_extract(data,'$.mode')='mission' AND json_extract(data,'$.metadata.spec.road.id') IS NOT NULL;
     CREATE INDEX IF NOT EXISTS job_road ON jobs(json_extract(data,'$.metadata.spec.road.id')) WHERE json_extract(data,'$.mode')='mission';").map_err(err)?;
@@ -176,7 +185,8 @@ fn check_files(e: &Engine, project: &str, plan: &Plan) -> Res<()> {
     if let Some(d) = &plan.design {
         d.check(&ws::clean(Path::new(project))?, &policy(e, project)?)?;
     }
-    if plan.team.is_some() || plan.design.is_some() {
+    if plan.team.is_some() || plan.design.is_some() || plan.phases.iter().any(|p| p.meta.is_some())
+    {
         let rules = decisions::rules(e, project)?;
         for phase in &plan.phases {
             let files = phase.scope();
@@ -208,11 +218,28 @@ fn check_files(e: &Engine, project: &str, plan: &Plan) -> Res<()> {
 }
 fn keep(e: &Engine, project: String, plan: Plan, previous: String) -> Res<Road> {
     let _guard = e.road_lock.try_lock().map_err(|_| "Busy")?;
+    store_road(e, project, plan, previous, None)
+}
+fn store_road(
+    e: &Engine,
+    project: String,
+    plan: Plan,
+    previous: String,
+    batch: Option<cycle::Batch>,
+) -> Res<Road> {
     e.memory(&project)?;
+    if !previous.is_empty() && load(e, &previous)?.batch.is_some_and(|b| !b.retired) {
+        return Err("Сначала завершите этап в разделе «Цикл проекта» / Close the active project batch first".into());
+    }
     plan.validate()?;
     check_files(e, &project, &plan)?;
-    let id = editor::digest(format!("{project}:{}:{previous}:{}", now(), json!(plan)));
+    let id = editor::digest(format!(
+        "{project}:{}:{previous}:{}",
+        now(),
+        json!([plan, batch])
+    ));
     let road = Road {
+        batch,
         id,
         project,
         plan,
@@ -341,6 +368,9 @@ impl Road {
         self.plan.validate()?;
         let base = ws::clean(Path::new(&self.project))?;
         let policy = policy(e, &self.project)?;
+        if let Some(b) = &self.batch {
+            b.validate(&base, &policy)?;
+        }
         if let Some(d) = &self.plan.design {
             d.check(&base, &policy)?;
         }
@@ -420,6 +450,7 @@ impl Road {
             design.tokens = 0;
         }
         let link = Link {
+            cycle: self.batch.is_some(),
             lead: self.plan.lead,
             adjustments: match &team {
                 Some(t) => quality::adjustments(e, &self.project, &self.id, t)?,
@@ -469,7 +500,10 @@ impl Road {
                 .map(|t| t.quality.clone())
                 .unwrap_or("economy".into()),
             cache: team.is_some(),
-            baseline: (team.is_some() || self.plan.lead) && self.plan.check != "git",
+            baseline: (team.is_some()
+                || self.plan.lead
+                || self.batch.as_ref().is_some_and(|b| b.regression))
+                && self.plan.check != "git",
             retry: team.as_ref().is_some_and(|t| t.repair) as u8,
             check: self.plan.check.clone(),
             minutes: self.plan.minutes,
@@ -495,6 +529,14 @@ impl Road {
             self.plan.phases.len(),
             self.plan.phases[index].title
         );
+        if self.batch.is_some() {
+            if let Some(meta) = &self.plan.phases[index].meta {
+                goal.push_str(&format!(
+                    "\nExpected result for this milestone: {}",
+                    meta.criterion
+                ));
+            }
+        }
         if let Some(d) = &self.plan.design {
             if index + 1 < self.plan.phases.len() {
                 goal = d.acceptance().describe(&goal);
@@ -624,7 +666,10 @@ fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {
     team.validate()?;
     team.check_keys(keys)?;
     let dir = Path::new(&road.project);
-    ws::clean(dir)?;
+    let base = ws::clean(dir)?;
+    if let Some(b) = &road.batch {
+        b.validate(&base, &policy(e, &road.project)?)?;
+    }
     check_files(e, &road.project, &road.plan)?;
     let mut history = History::load(e, &road.project)?;
     history.adjustments = quality::adjustments(e, &road.project, &road.id, team)?;
@@ -701,12 +746,14 @@ mod tests {
             goal: "Preserve prior edits".into(),
             phases: vec![
                 Phase {
+                    meta: None,
                     after: vec![],
                     files: String::new(),
                     title: "First".into(),
                     steps: "Overlap fixture A price.js".into(),
                 },
                 Phase {
+                    meta: None,
                     after: vec![],
                     files: String::new(),
                     title: "Second".into(),
@@ -901,7 +948,7 @@ mod tests {
         ])
     }
 
-    fn add_control(root: &Path) {
+    pub(super) fn add_control(root: &Path) {
         fs::write(root.join("price.test.mjs"),r#"import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -964,6 +1011,7 @@ test('cross module units',()=>assert.deepEqual([price(200,15),price(300,100),pri
         let base = ws::clean(root).unwrap();
         r.plan.control = "node".into();
         r.plan.phases.push(Phase {
+            meta: None,
             title: "Next".into(),
             steps: "Overlap fixture A price.js".into(),
             files: String::new(),

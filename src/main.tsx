@@ -653,6 +653,10 @@ function App() {
               <GitBranch />
               {t("Карта проекта", "Roadmap")}
             </button>
+            <button disabled={!!active} onClick={() => panel("cycle")}>
+              <Layers />
+              {t("Цикл проекта", "Project cycle")}
+            </button>
             <button disabled={!!active} onClick={() => panel("council")}>
               <Users />
               {t("Совет моделей", "Model council")}

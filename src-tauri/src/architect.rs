@@ -38,14 +38,18 @@ struct Proposal {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Part {
+    #[serde(default)]
+    meta: Option<cycle::Meta>,
     title: String,
     steps: Vec<String>,
     files: Vec<String>,
     after: Vec<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Request {
+    #[serde(default)]
+    cycle: bool,
     project: String,
     id: String,
     goal: String,
@@ -91,6 +95,14 @@ fn decode(
     let mut lines = vec![];
     let mut scopes = vec![];
     for m in &p.missions {
+        if req.cycle {
+            m.meta
+                .as_ref()
+                .ok_or("Не указан результат этапа / Missing project milestone")?
+                .validate()?;
+        } else if m.meta.is_some() {
+            return Err("Unexpected lifecycle metadata".into());
+        }
         if !titles.insert(m.title.trim().to_lowercase())
             || m.title.contains(['\n', '\r', '\0'])
             || m.files.len() > 8
@@ -133,6 +145,7 @@ fn decode(
                 .collect();
             after.sort_unstable();
             Phase {
+                meta: m.meta.clone(),
                 title: m.title.clone(),
                 steps: m.steps.join("\n"),
                 files: m.files.join("\n"),
@@ -181,7 +194,13 @@ fn prompt(e: &Engine, req: &Request, map: &code_map::Map) -> Res<String> {
         String::new()
     };
     let goal = decisions::goal(&req.goal, &decisions::rules(e, project)?);
-    let body=format!("{INSTRUCTIONS}\nProject rules:\n{}\nIndex hints (verify against files): {}\nRelated tests: {}\nContext:\n{context}\n{hints}\nUser goal:\n{goal}{prior}",e.memory(project)?,json!(hits),json!(tests));
+    let cycle = if req.cycle {
+        r#"
+Project lifecycle mode. Add a required "meta" object to EACH mission, e.g. {"kind":"feature","priority":2,"criterion":"A 15% discount on 200 produces 170"}. Use kind "feature" for product work, "debt" for evidenced technical debt or "regression" for regression prevention. Priority 1 is critical, 2 normal, 3 later. State one specific, independently verifiable outcome in the user's language per mission (one line under 400 UTF-8 bytes). Split into useful, independently testable increments. Do not invent extra work. Choose a real test suite (node, python, cargo, npm), include establishing tests for a new project."#
+    } else {
+        ""
+    };
+    let body=format!("{INSTRUCTIONS}{cycle}\nProject rules:\n{}\nIndex hints (verify against files): {}\nRelated tests: {}\nContext:\n{context}\n{hints}\nUser goal:\n{goal}{prior}",e.memory(project)?,json!(hits),json!(tests));
     if body.len() > 128000 {
         return Err("Сократите план или контекст / Context too large".into());
     }
@@ -269,6 +288,7 @@ mod tests {
         (
             e,
             Request {
+                cycle: false,
                 project,
                 id: "a".repeat(36),
                 goal: "Apply the percentage in price.js".into(),
@@ -318,6 +338,16 @@ mod tests {
         let mut v = proposal();
         v["missions"][0]["steps"] = json!(["one\ntwo"]);
         assert!(parse(v).is_err());
+    }
+    #[tokio::test]
+    async fn lifecycle_plan_uses_separate_cache_and_requires_milestones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, mut req) = setup(&tmp);
+        let plain = propose(&e, req.clone()).await.unwrap();
+        assert!(plain["plan"]["phases"][0]["meta"].is_null());
+        req.cycle = true;
+        let draft = propose(&e, req).await.unwrap();
+        assert_eq!(draft["plan"]["phases"][0]["meta"]["priority"], 1);
     }
     #[tokio::test]
     async fn new_directories_are_advisory_for_codex_only() {
