@@ -206,7 +206,7 @@ Project lifecycle mode. Add a required "meta" object to EACH mission, e.g. {"kin
     }
     Ok(body)
 }
-async fn propose(e: &Engine, req: Request) -> Res<Value> {
+pub(super) async fn propose(e: &Engine, req: Request) -> Res<Value> {
     if !valid(&req.id)
         || req.goal.trim().is_empty()
         || req.goal.len() > 4000

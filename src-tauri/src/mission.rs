@@ -1198,21 +1198,32 @@ async fn execute(
             b.decision("baseline", "modified", None);
             return Err("Исходная проверка изменила файлы / Baseline modified files".into());
         }
-        if !passed {
+        if passed {
+            b.baseline_passed = true;
+            b.log(format!("✓ {} · исходная версия / baseline", b.spec.check));
+        } else {
             let symptom = memory::symptom(&b.verification);
-            b.decision(
-                symptom,
-                if symptom == "empty_suite" {
-                    "empty"
-                } else {
-                    "baseline"
-                },
-                None,
-            );
-            return Err("Ошибка до начала работы моделей / Baseline failed".into());
+            if b.spec.road.as_ref().is_some_and(|r| r.fix_tests)
+                && matches!(symptom, "assertion" | "types" | "syntax")
+            {
+                b.decision(symptom, "repair_requested", None);
+                b.log(format!(
+                    "× {} · исходная ошибка / existing failure · {}",
+                    b.spec.check, symptom
+                ));
+            } else {
+                b.decision(
+                    symptom,
+                    if symptom == "empty_suite" {
+                        "empty"
+                    } else {
+                        "baseline"
+                    },
+                    None,
+                );
+                return Err("Ошибка до начала работы моделей / Baseline failed".into());
+            }
         }
-        b.baseline_passed = true;
-        b.log(format!("✓ {} · исходная версия / baseline", b.spec.check));
         b.persist(e, j, "working")?;
     }
     if b.waves.is_empty() {

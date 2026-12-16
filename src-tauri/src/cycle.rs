@@ -554,6 +554,7 @@ fn action(
                 plan,
                 previous.into(),
                 Some(batch),
+                None,
             )?);
             status = "planned".into();
         }

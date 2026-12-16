@@ -35,6 +35,7 @@ export type Plan = {
   lead?: boolean;
 };
 type Road = {
+  fix_tests?: boolean;
   batch?: {
     ids: number[];
     base: string;
@@ -291,6 +292,14 @@ export function Roadmap({
       {frozen ? (
         <>
           <b>{plan.goal}</b>
+          {road?.fix_tests && (
+            <small>
+              {t(
+                "Разрешено исправление уже падающих тестов",
+                "Repair of baseline test failures enabled",
+              )}
+            </small>
+          )}
           <small>
             HEAD · {(road?.base || batch?.base)?.slice(0, 8)} · {plan.check}{" "}
             {plan.control && "→ " + plan.control} · {t("Резерв", "Reserve")}{" "}

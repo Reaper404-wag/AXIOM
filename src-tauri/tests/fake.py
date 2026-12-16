@@ -109,6 +109,11 @@ for line in sys.stdin:
                     "missions": [{"title": "Pricing", "after": [], "files": ["price.js"],
                                   "steps": ["Architect fixture price.js"]}]
                 })
+                if "Automatic split fixture" in prompt:
+                    plan = json.loads(text)
+                    plan["missions"].append({"title":"Docs","after":[1],"files":["example.md"],
+                                             "steps":["Write example","Describe edge cases"]})
+                    text = json.dumps(plan)
                 if "Project lifecycle mode" in prompt:
                     plan = json.loads(text)
                     plan["missions"][0]["meta"] = {"kind":"feature","priority":1,"criterion":"Apply the percentage"}

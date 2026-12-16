@@ -486,6 +486,10 @@ export function Decisions({
       "Ошибка не распознана. Откройте журнал",
       "Unrecognized error. Inspect the log",
     ),
+    repair_requested: t(
+      "Ошибка воспроизведена до правок. Запрошено исправление",
+      "Reproduced before edits. Repair requested",
+    ),
     baseline: t(
       "Тесты падали до правок. Исполнители не запускались",
       "Baseline failed before workers started",

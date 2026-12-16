@@ -1259,3 +1259,140 @@ aside .scroll {
 .choices .adjusted {
   color: #7ad1ac;
 }
+
+.auto-caption {
+  display: block;
+  text-align: left;
+  margin: 0 6px 12px;
+  color: #a6a7b3;
+  line-height: 1.55;
+  font-size: 12px;
+}
+.dialog.auto-dialog {
+  width: min(715px, 95vw);
+  padding-bottom: 18px;
+}
+.auto-wait {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding-top: 10px;
+}
+.auto-wait .rotor {
+  color: var(--lav);
+  flex: none;
+  animation: auto-rotate 1.6s linear infinite;
+}
+@keyframes auto-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auto-wait .rotor {
+    animation: none;
+  }
+}
+.auto-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 13px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.auto-review small,
+.auto-review .auto-access {
+  color: #b4b5c3;
+  font-size: 12px;
+}
+.auto-review .row,
+.auto-failure .row {
+  flex-wrap: wrap;
+}
+.auto-summary {
+  color: var(--lav);
+  gap: 7px;
+}
+.auto-summary b {
+  font-size: 15px;
+}
+.auto-description {
+  white-space: pre-wrap;
+  max-height: 14vh;
+  overflow: auto;
+}
+.auto-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #17171b;
+}
+.auto-stats div {
+  display: grid;
+  align-content: start;
+  padding: 11px 14px;
+  gap: 4px;
+}
+.auto-review summary {
+  cursor: pointer;
+  color: #dedee8;
+}
+.auto-phases details {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.auto-phases summary span {
+  font: 12px monospace;
+  color: var(--lav);
+  margin: 0 9px 0 4px;
+}
+.auto-phases summary small {
+  float: right;
+  margin-left: 12px;
+}
+.auto-review ol {
+  padding-left: 24px;
+  color: #c0c1ce;
+}
+.auto-review li + li {
+  margin-top: 5px;
+}
+.auto-files,
+.auto-checks {
+  display: flex;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.auto-files code {
+  color: var(--lav);
+  font-size: 12px;
+  margin-top: 5px;
+}
+.auto-checks span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.auto-checks svg {
+  color: #80ceab;
+  width: 15px;
+}
+.auto-access {
+  border-left: 2px solid var(--lav);
+  padding-left: 12px;
+}
+.auto-actions {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  gap: 5px;
+}
+.auto-dialog .primary {
+  margin: 0;
+}
+.menu {
+  max-height: 60vh;
+  overflow: auto;
+}

@@ -136,7 +136,10 @@ pub async fn codex(
                 || job.task.starts_with("Lead fixture "))
         {
             "lead"
-        } else if job.mode == "worker" && job.task.starts_with("Quality fixture ") {
+        } else if job.mode == "worker"
+            && (job.task.starts_with("Quality fixture ")
+                || job.task == "Исправь падающий тест скидки в price.js Quality fixture")
+        {
             "comparison"
         } else if job.mode == "worker"
             && (job.task.starts_with("Architect fixture")

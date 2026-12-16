@@ -3,6 +3,8 @@
 use super::*;
 #[path = "architect.rs"]
 pub mod architect;
+#[path = "automatic.rs"]
+pub mod automatic;
 #[path = "cycle.rs"]
 pub mod cycle;
 use mission::{
@@ -50,6 +52,8 @@ pub struct Plan {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Road {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    fix_tests: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     batch: Option<cycle::Batch>,
     id: String,
@@ -61,6 +65,8 @@ pub struct Road {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Link {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fix_tests: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cycle: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -218,7 +224,7 @@ fn check_files(e: &Engine, project: &str, plan: &Plan) -> Res<()> {
 }
 fn keep(e: &Engine, project: String, plan: Plan, previous: String) -> Res<Road> {
     let _guard = e.road_lock.try_lock().map_err(|_| "Busy")?;
-    store_road(e, project, plan, previous, None)
+    store_road(e, project, plan, previous, None, None)
 }
 fn store_road(
     e: &Engine,
@@ -226,6 +232,7 @@ fn store_road(
     plan: Plan,
     previous: String,
     batch: Option<cycle::Batch>,
+    pin: Option<(String, String)>,
 ) -> Res<Road> {
     e.memory(&project)?;
     if !previous.is_empty() && load(e, &previous)?.batch.is_some_and(|b| !b.retired) {
@@ -238,13 +245,16 @@ fn store_road(
         now(),
         json!([plan, batch])
     ));
+    let fix_tests = pin.is_some() && automatic::fix_tests(&plan);
+    let (base, policy) = pin.unwrap_or_default();
     let road = Road {
+        fix_tests,
         batch,
         id,
         project,
         plan,
-        base: String::new(),
-        policy: String::new(),
+        base,
+        policy,
         deadline: 0,
     };
     let n=e.db.lock().unwrap().execute("INSERT INTO roads(id,project,data) VALUES(?,?,?) ON CONFLICT(project) DO UPDATE SET id=excluded.id,data=excluded.data,armed=0,halted=0 WHERE roads.id=?",params![road.id,road.project,json!(road).to_string(),previous]).map_err(err)?;
@@ -450,6 +460,7 @@ impl Road {
             design.tokens = 0;
         }
         let link = Link {
+            fix_tests: self.fix_tests,
             cycle: self.batch.is_some(),
             lead: self.plan.lead,
             adjustments: match &team {

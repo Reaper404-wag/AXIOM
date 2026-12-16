@@ -1,3 +1,4 @@
+import { AutoTask } from "./AutoTask";
 import { AcceptanceConsent } from "./Acceptance";
 import { workerKeys } from "./Authors";
 import Studio, { Rich } from "./Studio";
@@ -95,7 +96,7 @@ type Item = { job: Job; packet: string; estimate: number };
 const blank = { projects: [], jobs: [], active: null, cost: 0, held: 0 };
 const leaf = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
 const usd = (x: number) => "$" + (x / 1e6).toFixed(x % 10000 ? 4 : 2);
-const modes = ["architect", "ask", "plan", "build", "team"] as const;
+const modes = ["auto", "architect", "ask", "plan", "build", "team"] as const;
 const names = {
   ask: "Ask",
   mission: "Mission",
@@ -131,7 +132,7 @@ function App() {
   const [data, setData] = useState<Data>(blank),
     [path, setPath] = useState(""),
     [item, select] = useState<Item>(),
-    [mode, chooseMode] = useState<Mode | "architect">("architect");
+    [mode, chooseMode] = useState<Mode | "architect" | "auto">("auto");
   const [draft, write] = useState(""),
     [modal, show] = useState(""),
     [menu, toggle] = useState(false),
@@ -242,13 +243,19 @@ function App() {
     stopped: t("Остановлено", "Stopped"),
     applying: t("Применение", "Applying"),
   };
-  const modeName = (m: Mode | "architect") =>
-    m === "architect"
-      ? t("ИИ-архитектор", "AI architect")
-      : m === "plan"
-        ? t("Текстовый план", "Text plan")
-        : names[m];
+  const modeName = (m: Mode | "architect" | "auto") =>
+    m === "auto"
+      ? t("Авто", "Auto")
+      : m === "architect"
+        ? t("ИИ-архитектор", "AI architect")
+        : m === "plan"
+          ? t("Текстовый план", "Text plan")
+          : names[m];
   const labels = {
+    auto: t(
+      "План, команда и проверки по задаче",
+      "Choose plan, team and checks",
+    ),
     architect: t(
       "От цели к миссиям и проверке результата",
       "From a goal to missions and final assessment",
@@ -481,6 +488,7 @@ function App() {
     );
   }
   const display = {
+    auto: t("План запуска", "Run plan"),
     undo: t("Отменить применённый патч?", "Reverse applied patch?"),
     resume: t("Возобновить с контрольной точки?", "Resume checkpoint?"),
     settle: t("Сверка расходов", "Reconcile charge"),
@@ -521,6 +529,14 @@ function App() {
   function sendTask() {
     if (!draft.trim()) return;
     if (!path) return show("project");
+    if (mode === "auto") {
+      if (dirty)
+        return fail(
+          t("Сначала сохраните файлы в IDE", "Save open edits first"),
+        );
+      toggle(false);
+      return show("auto");
+    }
     if (mode === "architect") return panel("architect");
     show("trust");
   }
@@ -559,6 +575,14 @@ function App() {
           "Describe a task or project idea…",
         )}
       />
+      {mode === "auto" && (
+        <small className="auto-caption">
+          {t(
+            "Enter — подготовить план. Для сложных задач Codex читает проект и использует квоту. Запуск после подтверждения.",
+            "Enter to plan. For complex tasks Codex reads the project and uses quota. Confirm before execution.",
+          )}
+        </small>
+      )}
       <div className="row controls">
         {projectBtn}
         <button title={t("Навыки", "Skills")} onClick={() => panel("skills")}>
@@ -592,11 +616,19 @@ function App() {
         <div className="grow" />
         <button className="provider" onClick={() => show("settings")}>
           <Command />
-          {mode === "team" ? "Codex + API" : "Codex"}
+          {mode === "auto"
+            ? t("Модели", "Models")
+            : mode === "team"
+              ? "Codex + API"
+              : "Codex"}
         </button>
         <button
           className="send"
-          title={t("Отправить", "Send")}
+          title={
+            mode === "auto"
+              ? t("Подготовить план", "Prepare plan")
+              : t("Отправить", "Send")
+          }
           disabled={!draft.trim()}
           onClick={sendTask}
         >
@@ -1256,7 +1288,14 @@ function App() {
         >
           <section
             role="dialog"
-            className={"dialog " + (modal === "file" ? "wide" : "")}
+            className={
+              "dialog " +
+              (modal === "file"
+                ? "wide"
+                : modal === "auto"
+                  ? "auto-dialog"
+                  : "")
+            }
           >
             <div className="row heading">
               <b>
@@ -1267,6 +1306,32 @@ function App() {
                 <X />
               </button>
             </div>
+            {modal === "auto" && (
+              <AutoTask
+                t={t}
+                project={path}
+                goal={draft}
+                budget={budget}
+                skills={skillSet}
+                excerpt={excerpt}
+                reserve={reserve}
+                keys={keys}
+                cli={!!data.cli}
+                close={() => show("")}
+                open={(name) => {
+                  if (name === "settings") show("settings");
+                  else {
+                    show("");
+                    panel(name);
+                  }
+                }}
+                submit={(id, fn) => {
+                  select(undefined);
+                  view("all");
+                  void perform(id, fn);
+                }}
+              />
+            )}
             {modal === "undo" && j && (
               <>
                 <p>
@@ -1794,7 +1859,7 @@ function App() {
                     onClick={() =>
                       modal !== "trust"
                         ? start("build", true)
-                        : mode === "architect"
+                        : mode === "architect" || mode === "auto"
                           ? sendTask()
                           : start(mode)
                     }
