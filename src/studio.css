@@ -1234,3 +1234,28 @@ aside .scroll {
 .cycle article .consent input {
   flex: none;
 }
+
+.choices .choice-reason {
+  margin-top: 10px;
+  border-left: 2px solid var(--lav);
+  padding: 3px 10px;
+  line-height: 1.55;
+}
+.choices .choice-reason span,
+.choices .choice-detail {
+  color: #b8bac8;
+  font-size: 12px;
+}
+.choices .choice-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding-top: 5px;
+}
+.choices .choice-worker + .choice-worker {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.choices .adjusted {
+  color: #7ad1ac;
+}

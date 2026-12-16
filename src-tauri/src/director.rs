@@ -2,6 +2,16 @@
 //! The caller approves the provider pool and file list before the first turn.
 use super::*;
 use std::collections::BTreeMap;
+#[path = "calibration.rs"]
+mod calibration;
+use calibration::{Context as TaskContext, Signal, Trials};
+
+fn evidence(passed: i32, failed: i32) -> i32 {
+    (36 * (passed - 2 * failed) / (3 + passed + 2 * failed)).clamp(-30, 25)
+}
+fn order(c: &Candidate) -> (std::cmp::Reverse<i32>, u64, &str) {
+    (std::cmp::Reverse(c.score), c.price, c.model.as_str())
+}
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub struct Team {
@@ -52,6 +62,8 @@ pub struct Candidate {
     gaps: i32,
     #[serde(default)]
     continuity: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    signal: Option<Signal>,
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Pick {
@@ -68,20 +80,42 @@ pub struct Pick {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) cache_key: Option<String>,
     verdict: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context: Option<TaskContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paid: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    baseline: Option<String>,
+}
+impl Pick {
+    pub(super) fn receipt(&mut self, w: &Job, provider: &str, wave: usize) {
+        if self.model != provider || self.wave != wave || self.verdict != "pending" {
+            return;
+        }
+        self.cached = w.metadata["cacheHit"].as_bool().unwrap_or(false);
+        self.paid = w.payout["cost"]
+            .as_u64()
+            .filter(|cost| *cost > 0 && !self.cached);
+    }
 }
 type Scores = BTreeMap<(String, String), (i32, i32)>;
 pub struct History {
     pub adjustments: BTreeMap<String, i32>,
     counts: Scores,
+    trials: Trials,
     gaps: BTreeMap<(String, String), i32>,
     seen: BTreeSet<(String, String, String)>,
     learn: bool,
 }
 impl History {
     pub fn load(e: &Engine, path: &str) -> Res<Self> {
+        Self::with_current(e, path, &[])
+    }
+    fn with_current(e: &Engine, path: &str, picks: &[Pick]) -> Res<Self> {
         let mut history = Self {
             adjustments: Default::default(),
             counts: memory::outcomes(e, path)?,
+            trials: Trials::default(),
             gaps: BTreeMap::new(),
             seen: BTreeSet::new(),
             learn: false,
@@ -91,11 +125,13 @@ impl History {
             return Ok(history);
         }
         history.learn = true;
+        // The current mission has fresher results than the latest saved checkpoint.
+        history.include(picks);
         // Only visible project evidence. A restored job can contain earlier
         // decisions, so deduplicate by patch, model and intent.
         let mut q=db.prepare("SELECT coalesce(json_extract(j.data,'$.metadata.picks'),'[]') FROM evidence v JOIN jobs j ON v.job=j.id
         WHERE v.project=? AND v.hidden=0 AND json_extract(v.details,'$.directed')=1
-        ORDER BY v.updated DESC LIMIT 100").map_err(err)?;
+        ORDER BY v.updated DESC, v.job DESC LIMIT 100").map_err(err)?;
         let rows = q
             .query_map([path], |r| r.get::<_, String>(0))
             .map_err(err)?;
@@ -119,6 +155,7 @@ impl History {
             {
                 continue;
             }
+            self.trials.add(p);
             if matches!(p.verdict.as_str(), "gap" | "control") {
                 *self
                     .gaps
@@ -143,6 +180,7 @@ pub struct Round<'a> {
     pub dir: &'a Path,
     pub goal: &'a str,
     pub team: &'a Team,
+    pub check: &'a str,
     pub files: &'a [String],
     pub available: u64,
     pub keys: &'a Keys,
@@ -189,7 +227,7 @@ impl Round<'_> {
                 .unwrap_or_default();
             // Shrink tiny samples toward the role preference. Bound history's
             // influence even after hundreds of successful jobs.
-            let evidence = (36 * (passed - 2 * failed) / (3 + passed + 2 * failed)).clamp(-30, 25);
+            let evidence = evidence(passed, failed);
             let mut score = router::preference(&self.team.quality, kind, model) + evidence;
             let gaps = self
                 .history
@@ -236,13 +274,40 @@ impl Round<'_> {
                 score,
                 gaps,
                 continuity,
+                signal: None,
             });
         }
-        options.sort_by_key(|c| (std::cmp::Reverse(c.score), c.price, c.model.clone()));
+        let context = if self.history.learn {
+            TaskContext::new(self.check, self.files, task)
+        } else {
+            None
+        };
+        let mut baseline = None;
+        if let Some(ctx) = context.as_ref().filter(|_| self.team.quality == "auto") {
+            let original = options
+                .iter()
+                .filter(|c| c.price <= self.available)
+                .min_by(|a, b| order(a).cmp(&order(b)))
+                .map(|c| c.model.clone());
+            self.history.trials.tune(
+                ctx,
+                kind,
+                self.repair_from.is_some(),
+                self.available,
+                &mut options,
+            );
+            if options.iter().any(|c| c.signal.is_some()) {
+                baseline = original;
+            }
+        }
+        options.sort_by(|a, b| order(a).cmp(&order(b)));
         let best=options.iter().find(|c|c.price<=self.available).ok_or_else(||
             format!("Шаг {} · нет доступного исполнителя в пределах бюджета и файлов / No eligible worker",wave+1))?;
         Ok(Pick {
             wave,
+            context,
+            baseline,
+            paid: None,
             kind: kind.into(),
             model: best.model.clone(),
             price: best.price,
@@ -285,11 +350,10 @@ impl Board {
         {
             return Ok(());
         }
-        let mut history = History::load(e, &j.project)?;
+        let mut history = History::with_current(e, &j.project, &self.picks)?;
         if history.learn {
             history.adjustments.clone_from(&link.adjustments);
         }
-        history.include(&self.picks);
         let files = if let Some(t) = &fix {
             if link.files.contains(&t.path) {
                 std::slice::from_ref(&t.path)
@@ -313,6 +377,7 @@ impl Board {
             None
         };
         let mut pick = Round {
+            check: &self.spec.check,
             previous,
             project: &j.project,
             dir: Path::new(&j.work),
@@ -436,6 +501,7 @@ mod tests {
         let files = vec!["price.js".into()];
         let choose = |history: &History, previous, available| {
             Round {
+                check: "python",
                 project: &project,
                 dir: &root,
                 goal: "discount",
@@ -489,6 +555,7 @@ mod tests {
         let files = vec!["price.js".into()];
         let choose = |e: &Engine, history: &History, repair_from: Option<&str>| {
             Round {
+                check: "python",
                 previous: None,
                 project: &project,
                 dir: &root,

@@ -695,6 +695,7 @@ fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {
         for (wave, group) in mission::waves(&phase.steps, false)?.iter().enumerate() {
             let allow_cache = !full && !files.iter().any(|name| touched.contains(name));
             let pick = Round {
+                check: &road.plan.check,
                 previous: previous.as_deref().map(|name| (name, false)),
                 project: &road.project,
                 dir,
@@ -1140,6 +1141,60 @@ test('cross module units',()=>assert.deepEqual([price(200,15),price(300,100),pri
         assert_eq!((j.cost, j.held), (0, 0));
     }
     #[tokio::test]
+    async fn calibrated_preview_matches_live_dispatch_and_actual_receipt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, mut r) = setup(&tmp);
+        mission::tests::price_suite(Path::new(&r.project), false);
+        r.plan.check = "python".into();
+        r.plan.phases.truncate(1);
+        r.plan.phases[0].steps = "Add case one\nAdd case two\nAdd case three".into();
+        r.plan.phases[0].files = "example.md".into();
+        r.plan.team = Some(Team {
+            models: vec!["DeepSeek".into(), "Gemini".into()],
+            quality: "auto".into(),
+            cap: 250000,
+            repair: false,
+        });
+        let mut keys = Keys::from([
+            ("Gemini".into(), "fixture-key".into()),
+            ("DeepSeek".into(), "fixture-key".into()),
+        ]);
+        let quote = preview(&e, &r, &keys, 250000).unwrap();
+        for (i, item) in quote["assignments"].as_array().unwrap().iter().enumerate() {
+            let mut picks = vec![];
+            for (provider, price) in [("Gemini", 500), ("DeepSeek", 2000)] {
+                let mut p = item["pick"].clone();
+                p["model"] = json!(provider);
+                p["paid"] = json!(price);
+                p["verdict"] = json!("passed");
+                p["after"] = json!(format!("{provider}-{i}"));
+                picks.push(p);
+            }
+            e.save(&Job{id:format!("sample-{i}"),mode:"mission".into(),project:r.project.clone(),stage:"ready".into(),diff:format!("diff-{i}"),
+                metadata:json!({"spec":{"check":"python","road":{"team":r.plan.team}},"approved":true,"picks":picks}),
+                ..Default::default()},true).unwrap();
+        }
+        r.plan.phases[0].steps = "Add example.md".into();
+        let r = keep(&e, r.project, r.plan, r.id).unwrap();
+        let quote = preview(&e, &r, &keys, 250000).unwrap();
+        let predicted = &quote["assignments"][0]["pick"];
+        assert_eq!(predicted["baseline"], "DeepSeek");
+        assert_eq!(predicted["model"], "Gemini");
+        let (key, server) = mission::tests::fixture(true);
+        keys.insert("Gemini".into(), key);
+        let id = launch(&e, &r.id, false, false, None, &keys, 250000)
+            .await
+            .unwrap();
+        let j = e.get(&id).unwrap();
+        assert!(passed(&j), "{}", j.error);
+        server.join().unwrap();
+        let p = &j.metadata["picks"][0];
+        assert_eq!(p["model"], predicted["model"]);
+        assert_eq!(p["options"], predicted["options"]);
+        assert_eq!(p["paid"], j.cost);
+        assert!(j.cost > 0);
+    }
+    #[tokio::test]
     async fn matched_solo_codex_claude_and_team_run_identical_tests() {
         let tmp = tempfile::tempdir().unwrap();
         let (e, r) = setup(&tmp);
@@ -1300,6 +1355,7 @@ test('cross module units',()=>assert.deepEqual([price(200,15),price(300,100),pri
             j.cost + j.metadata["prior_cost"].as_u64().unwrap()
         );
         assert!(j.cost > 0);
+        assert_eq!(j.metadata["picks"][0]["paid"], j.cost);
         assert_eq!(j.metadata["picks"][0]["verdict"], "format");
         assert_eq!(j.metadata["picks"][0]["model"], "Gemini");
         let copy = keep(&e, r.project, r.plan, r.id).unwrap();

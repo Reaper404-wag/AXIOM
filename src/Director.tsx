@@ -18,12 +18,25 @@ export type PickInfo = {
   price: number;
   available: number;
   verdict: string;
+  baseline?: string;
+  paid?: number;
+  context?: { suite: string };
   options: {
     model: string;
     price: number;
     score: number;
     gaps?: number;
     continuity?: number;
+    signal?: {
+      exact: boolean;
+      passed: number;
+      failed: number;
+      gaps: number;
+      recent_failures: boolean;
+      per_pass: number | null;
+      fit: number;
+      economy: number;
+    };
     passed: number;
     failed: number;
     cached: boolean;
@@ -153,8 +166,8 @@ export function DirectorSettings({
           {team.quality === "auto" && (
             <small>
               {t(
-                "Авто сохраняет исполнителя, если оценки близки. Пропущенные требования снижают оценку. После шага без изменений приоритет получает другой участник.",
-                "Auto keeps the current worker on close scores. Missed requirements lower the score. A step without edits favors switching workers.",
+                "Авто учитывает опыт проекта после трёх похожих задач. При близких оценках сохраняет исполнителя. После шага без изменений отдаёт предпочтение другому.",
+                "Auto uses project experience after three similar tasks. Close scores favor the current worker. A step without edits favors switching workers.",
               )}
             </small>
           )}
@@ -238,6 +251,12 @@ export function Choices({
                 ? t("подписка", "subscription")
                 : usd(p.price)}
             {!preview && " · " + status[p.verdict]}
+            {p.baseline && p.baseline !== p.model && (
+              <span className="adjusted">
+                {" "}
+                · {t("выбор изменён", "pick changed")}
+              </span>
+            )}
           </summary>
           <small>
             {t("Доступно", "Available")} {usd(p.available)} ·{" "}
@@ -246,38 +265,110 @@ export function Choices({
               "Higher scores favor role fit, verified edits, cache hits and budget.",
             )}
           </small>
+          {p.baseline && (
+            <div className="choice-reason">
+              <b>
+                {t("Опыт проекта", "Project experience")} · {p.context?.suite}
+              </b>
+              <div>
+                {p.baseline === p.model
+                  ? t("Выбор сохранился", "Selection unchanged")
+                  : t("Без поправки на похожие задачи", "Before adjustment") +
+                    " · " +
+                    p.baseline +
+                    " → " +
+                    p.model}
+              </div>
+              <span>
+                {t(
+                  "Учитываются до 12 недавних задач на исполнителя с тем же набором тестов. Исправления оцениваются отдельно.",
+                  "Based on up to 12 recent tasks per worker with the same test suite. Repairs are evaluated separately.",
+                )}
+              </span>
+            </div>
+          )}
+          {!preview && p.paid != null && (
+            <small>
+              {t("Фактический расход API за шаг", "Actual API spend for step")}{" "}
+              · {usd(p.paid)}
+            </small>
+          )}
           {p.options.map((o) => (
-            <div key={o.model} className="row">
-              <strong>{o.model}</strong>
-              <span>
-                ✓ {o.passed} · × {o.failed}
-                {!!o.gaps && (
-                  <>
-                    {" "}
-                    · {t("пробелы", "gaps")} {o.gaps}
-                  </>
-                )}
-              </span>
-              <div className="grow" />
-              <span>
-                {o.score} {t("балл.", "pts")}
-                {!!o.continuity && o.continuity > 0 && o.continuity !== 14 && (
-                  <small>
-                    {t(" · по парным сравнениям", " · matched history")}
-                  </small>
-                )}
-                {!!o.continuity &&
-                  (o.continuity > 0
-                    ? t(" (сохранить +", " (keep +") + o.continuity + ")"
-                    : t(" (простой −55)", " (idle −55)"))}
-              </span>
-              <span className={o.price > p.available ? "warning" : ""}>
-                {o.price > p.available
-                  ? t("сверх лимита", "over cap")
-                  : o.cached
-                    ? t("кэш", "cached")
-                    : usd(o.price)}
-              </span>
+            <div key={o.model} className="choice-worker">
+              <div className="row">
+                <strong>{o.model}</strong>
+                <span>
+                  ✓ {o.passed} · × {o.failed}
+                  {!!o.gaps && (
+                    <>
+                      {" "}
+                      · {t("пробелы", "gaps")} {o.gaps}
+                    </>
+                  )}
+                </span>
+                <div className="grow" />
+                <span>
+                  {o.score} {t("балл.", "pts")}
+                  {!!o.continuity &&
+                    o.continuity > 0 &&
+                    o.continuity !== 14 && (
+                      <small>
+                        {t(" · по парным сравнениям", " · matched history")}
+                      </small>
+                    )}
+                  {!!o.continuity &&
+                    (o.continuity > 0
+                      ? t(" (сохранить +", " (keep +") + o.continuity + ")"
+                      : t(" (простой −55)", " (idle −55)"))}
+                </span>
+                <span className={o.price > p.available ? "warning" : ""}>
+                  {o.price > p.available
+                    ? t("сверх лимита", "over cap")
+                    : o.cached
+                      ? t("кэш", "cached")
+                      : usd(o.price)}
+                </span>
+              </div>
+              {o.signal && (
+                <div className="choice-detail">
+                  <span>
+                    {o.signal.exact
+                      ? t("Те же файлы", "Same files")
+                      : t("Те же типы файлов", "Same file types")}{" "}
+                    · {t("успешно", "passed")} {o.signal.passed}/
+                    {o.signal.passed + o.signal.failed + o.signal.gaps}
+                  </span>
+                  {!!o.signal.gaps && (
+                    <span>
+                      {t("Пробелы", "Gaps")} {o.signal.gaps}
+                    </span>
+                  )}
+                  {o.signal.recent_failures && (
+                    <span className="warning">
+                      {t(
+                        "Две последние проверки провалены",
+                        "Last two checks failed",
+                      )}
+                    </span>
+                  )}
+                  <span>
+                    {t("Поправка за результат", "Outcome adjustment")}{" "}
+                    {o.signal.fit > 0 ? "+" : ""}
+                    {o.signal.fit}
+                  </span>
+                  {o.signal.per_pass != null && (
+                    <span>
+                      {t("API за успешный шаг", "API per passing step")}{" "}
+                      {usd(o.signal.per_pass)}
+                    </span>
+                  )}
+                  {o.signal.economy > 0 && (
+                    <span className="adjusted">
+                      {t("За экономию", "Cost bonus")} +{o.signal.economy}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           ))}
         </details>

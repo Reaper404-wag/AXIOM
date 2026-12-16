@@ -806,6 +806,11 @@ async fn batch(
         } else {
             w.engine_model.clone()
         };
+        if !target.is_some_and(|t| matches!(t.symptom.as_str(), "acceptance" | "lead")) {
+            if let Some(pick) = b.picks.last_mut() {
+                pick.receipt(&w, &provider, target.map_or(b.cursor, |t| t.owner.wave));
+            }
+        }
         if !b.spec.peer.is_empty() {
             for path in touched(&w.diff) {
                 b.writers.entry(path).or_default().insert(provider.clone());
