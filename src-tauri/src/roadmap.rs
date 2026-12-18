@@ -658,7 +658,7 @@ pub async fn road_run(
     keys: Option<Keys>,
     budget: Option<u64>,
 ) -> Res<String> {
-    launch_inner(
+    let result = launch_inner(
         &state,
         &id,
         auto,
@@ -668,7 +668,9 @@ pub async fn road_run(
         &keys.unwrap_or_default(),
         budget.unwrap_or(0),
     )
-    .await
+    .await;
+    state.trace(TestEvent::Roadmap, result.as_ref().err());
+    result
 }
 
 fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {

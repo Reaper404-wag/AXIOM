@@ -127,6 +127,11 @@ pub fn run() -> Res<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("--help");
     match command {
+        "check-update" => return update::check_version(),
+        "finish-update" => return update::finish(),
+        "verify-release" => {
+            return update::verify_release(Path::new(args.get(1).ok_or("Archive required")?))
+        }
         "profile" => return subscriptions::terminal(&home, &args[1..]),
         "doctor" => {
             println!(
@@ -164,7 +169,7 @@ pub fn run() -> Res<()> {
         "mission" | "demo" | "index" | "search" | "route" | "graph" | "architecture"
         | "decompose" | "experience" => {}
         _ => {
-            println!("AXIOM · {}\ndoctor | profile ID login|open | list | show ID | accept ID CRITERION... | tui | demo | index DIR | search DIR WORDS | experience DIR [QUERY] | route DIR TASK | graph DIR GOAL STEP... | architecture DIR [FILE] | decompose DIR LINE... | mission DIR TASK --run\nmission uses your Codex subscription in a trusted, clean Git repository. The CLI never applies a patch automatically.",env!("CARGO_PKG_VERSION"));
+            println!("AXIOM · {}\ndoctor | check-update | verify-release ZIP | profile ID login|logout|open | list | show ID | accept ID CRITERION... | tui | demo | index DIR | search DIR WORDS | experience DIR [QUERY] | route DIR TASK | graph DIR GOAL STEP... | architecture DIR [FILE] | decompose DIR LINE... | mission DIR TASK --run\nmission uses your Codex subscription in a trusted, clean Git repository. The CLI never applies a patch automatically.",env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
     }

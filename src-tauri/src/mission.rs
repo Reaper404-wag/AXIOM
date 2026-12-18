@@ -1799,7 +1799,9 @@ pub async fn launch(state: State<'_, Engine>, spec: Spec, keys: Keys) -> Res<Str
     if spec.road.is_some() {
         return Err("Use roadmap".into());
     }
-    begin(&state, spec, keys).await
+    let result = begin(&state, spec, keys).await;
+    state.trace(TestEvent::Mission, result.as_ref().err());
+    result
 }
 #[tauri::command]
 pub fn steer(state: State<'_, Engine>, id: String, text: String) -> Res<()> {

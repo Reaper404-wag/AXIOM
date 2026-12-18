@@ -364,7 +364,9 @@ fn save(e: &Engine, d: Draft, token: &str, keys: &Keys, replace: bool) -> Res<St
 }
 #[tauri::command]
 pub async fn auto_plan(state: State<'_, Engine>, request: Request, keys: Keys) -> Res<Value> {
-    propose(&state, request, &keys, providers::executable().is_some()).await
+    let result = propose(&state, request, &keys, providers::executable().is_some()).await;
+    state.trace(TestEvent::AutoPlan, result.as_ref().err());
+    result
 }
 #[tauri::command]
 pub async fn auto_save(

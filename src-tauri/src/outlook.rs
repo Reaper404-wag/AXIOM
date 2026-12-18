@@ -177,5 +177,7 @@ pub async fn project_forecast(
     keys: Keys,
     budget: u64,
 ) -> Res<Value> {
-    calculate(&state, &project, target, &keys, budget).await
+    let result = calculate(&state, &project, target, &keys, budget).await;
+    state.trace_forecast(&result);
+    result
 }

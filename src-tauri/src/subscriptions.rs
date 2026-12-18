@@ -652,7 +652,11 @@ pub async fn profiles(
 ) -> Res<Value> {
     let _guard = state.road_lock.try_lock().map_err(|_| "Busy")?;
     let (_lease, _rx) = state.acquire("profile-settings")?;
-    manage(&state, &project, &op, &id, &name, &kind, reserve).await
+    let result = manage(&state, &project, &op, &id, &name, &kind, reserve).await;
+    if op != "list" {
+        state.trace(TestEvent::ProfileCheck, result.as_ref().err());
+    }
+    result
 }
 
 #[cfg(test)]

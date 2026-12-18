@@ -1,3 +1,4 @@
+import { Maintenance, useMaintenance } from "./Maintenance";
 import { Profiles, Handoff } from "./Profiles";
 import { AutoTask } from "./AutoTask";
 import { AcceptanceConsent } from "./Acceptance";
@@ -129,6 +130,7 @@ function Logo() {
   );
 }
 function App() {
+  const service = useMaintenance();
   const [en, lang] = useState(localStorage.lang === "en");
   const t = (ru: string, eng: string) => (en ? eng : ru);
   const [data, setData] = useState<Data>(blank),
@@ -1217,6 +1219,19 @@ function App() {
             ? j.remaining + "%"
             : t("по подписке", "subscription")}
         </span>
+        {service.session?.recording && (
+          <button className="record-on" onClick={() => show("settings")}>
+            ● {t("Запись", "Recording")}
+          </button>
+        )}
+        {service.release?.pending && (
+          <button
+            className="maintenance-ready"
+            onClick={() => show("settings")}
+          >
+            ↑ {service.release.pending}
+          </button>
+        )}
         <button onClick={() => show("settings")}>
           <Wallet />
           API {usd(data.cost)}
@@ -1678,6 +1693,7 @@ function App() {
                     </button>
                   ))}
                 </div>
+                <Maintenance service={service} t={t} />
                 <h3>Codex CLI</h3>
                 <pre>
                   {data.cli ||

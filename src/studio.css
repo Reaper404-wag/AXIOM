@@ -1608,3 +1608,65 @@ aside .scroll {
     grid-column: span 2;
   }
 }
+
+.maintenance {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+}
+.maintenance section {
+  display: grid;
+  gap: 8px;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #191a20;
+  min-width: 0;
+}
+.maintenance .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.maintenance .row > svg {
+  color: var(--lav);
+  width: 16px;
+  height: 16px;
+}
+.maintenance small {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #b1b2c1;
+  overflow-wrap: anywhere;
+}
+.maintenance label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  justify-content: flex-start;
+}
+.maintenance label input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--lav);
+}
+.maintenance .warning {
+  color: #f4bd97;
+}
+.maintenance .record-on,
+footer .record-on {
+  color: #ff9797;
+}
+.maintenance .maintenance-ready,
+footer .maintenance-ready {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #99d9b8;
+  font-size: 12px;
+}
+.maintenance-ready svg {
+  width: 15px;
+  height: 15px;
+}

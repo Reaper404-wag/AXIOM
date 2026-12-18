@@ -35,3 +35,8 @@ docs/research/
 .idea/
 Thumbs.db
 .DS_Store
+.axiom-update-v1
+.axiom-install-*/
+AXIOM-test*.json
+test-session-v1.jsonl
+*.zip.sig

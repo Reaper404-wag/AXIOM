@@ -107,7 +107,9 @@ pub async fn codex(
     if *stop.borrow() {
         return Err("Stopped".into());
     }
-    let slot = crate::subscriptions::select(state, job, stop).await?;
+    let selection = crate::subscriptions::select(state, job, stop).await;
+    state.trace(crate::TestEvent::QuotaCheck, selection.as_ref().err());
+    let slot = selection?;
     let prompt = crate::handoff::enrich(state, job, prompt)?;
     #[cfg(not(test))]
     let cmd = crate::subscriptions::server(&state.home, &slot.id)?;

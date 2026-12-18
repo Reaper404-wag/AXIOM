@@ -8,7 +8,10 @@ mod compact;
 mod context;
 mod continuation;
 mod decisions;
+mod diagnostics;
 mod editor;
+mod update;
+use diagnostics::Event as TestEvent;
 mod graph;
 mod handoff;
 mod memory;
@@ -89,6 +92,8 @@ struct Job {
     source: String,
 }
 struct Engine {
+    journal: Mutex<diagnostics::Journal>,
+    updater: tokio::sync::Mutex<()>,
     slots: Mutex<std::collections::BTreeMap<String, i64>>,
     startup: Mutex<Option<String>>,
     road_lock: tokio::sync::Mutex<()>,
@@ -128,6 +133,8 @@ impl Engine {
         memory::init(&db)?;
         decisions::init(&db)?;
         Ok(Self {
+            journal: Mutex::new(diagnostics::Journal::load(&home)),
+            updater: Default::default(),
             slots: Default::default(),
             startup: Mutex::new(roadmap::init(&db)?),
             road_lock: Default::default(),
@@ -192,7 +199,10 @@ impl Engine {
         }
         handoff::record(&tx, j)?;
         memory::record(&tx, j)?;
-        tx.commit().map_err(err)
+        tx.commit().map_err(err)?;
+        drop(db);
+        self.journal.lock().unwrap().job(&self.home, j);
+        Ok(())
     }
     fn acquire(&self, id: &str) -> Res<(Lease<'_>, watch::Receiver<bool>)> {
         let mut active = self.active.lock().unwrap();
@@ -223,7 +233,9 @@ async fn choose(state: State<'_, Engine>, create: bool) -> Res<Option<String>> {
     if create {
         ws::init(dir, false)?
     }
-    state.register(dir).map(Some)
+    let result = state.register(dir).map(Some);
+    state.trace(TestEvent::ProjectOpen, result.as_ref().err());
+    result
 }
 #[tauri::command]
 fn snapshot(state: State<'_, Engine>) -> Res<Value> {
@@ -245,6 +257,7 @@ fn snapshot(state: State<'_, Engine>) -> Res<Value> {
         jobs.push(serde_json::from_str::<Value>(&row.map_err(err)?).map_err(err)?)
     }
     let (cost,held):(u64,u64)=db.query_row("SELECT COALESCE(sum(json_extract(data,'$.cost')),0),COALESCE(sum(json_extract(data,'$.held')),0) FROM jobs",[],|r|Ok((r.get(0)?,r.get(1)?))).map_err(err)?;
+    update::ready();
     Ok(
         json!({ "projects":projects,"jobs":jobs,"active":active,"cost":cost,"held":held,"cli":providers::executable() }),
     )
@@ -371,6 +384,11 @@ async fn run_job(engine: &Engine, j: &mut Job, rx: &mut watch::Receiver<bool>) -
 }
 #[tauri::command]
 async fn start(state: State<'_, Engine>, request: Request) -> Res<String> {
+    let result = begin_request(&state, request).await;
+    state.trace(TestEvent::Task, result.as_ref().err());
+    result
+}
+async fn begin_request(state: &Engine, request: Request) -> Res<String> {
     let Request {
         breakdown,
         id,
@@ -565,6 +583,9 @@ fn editor_dirty(state: State<'_, Engine>, value: bool) {
 }
 
 pub fn run() {
+    if update::boot() {
+        return;
+    }
     tauri::Builder::default()
         .setup(|app| {
             let home = app.path().app_local_data_dir()?;
@@ -599,6 +620,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            diagnostics::test_session,update::software_update,
             subscriptions::profiles,handoff::project_handoff,
             quality::team_quality,
             roadmap::architect::architect_plan,roadmap::cycle::project_cycle,
@@ -645,8 +667,12 @@ pub fn run() {
             bridge::mcp,
             advisors::consult
         ])
-        .run(tauri::generate_context!())
-        .expect("AXIOM");
+        .build(tauri::generate_context!())
+        .expect("AXIOM").run(|app,event|{
+            if let tauri::RunEvent::Exit=event{
+                if let Some(e)=app.try_state::<Engine>(){ e.trace(TestEvent::Exit,None); }
+            }
+        });
 }
 #[cfg(test)]
 mod tests {
