@@ -7,6 +7,8 @@ pub mod architect;
 pub mod automatic;
 #[path = "cycle.rs"]
 pub mod cycle;
+#[path = "outlook.rs"]
+pub mod outlook;
 use mission::{
     director::{History, Round, Team},
     Keys,
@@ -682,14 +684,35 @@ fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {
         b.validate(&base, &policy(e, &road.project)?)?;
     }
     check_files(e, &road.project, &road.plan)?;
+    let initial = budget.saturating_sub(advisors::used(e)?).min(team.cap);
+    let picks = rank_steps(e, road, keys, initial, 0, false)?;
+    let estimate = picks.iter().map(|(_, pick)| pick.price).sum::<u64>();
+    let picks = picks
+        .into_iter()
+        .map(|(index, pick)| json!({"index":index,"pick":pick}))
+        .collect::<Vec<_>>();
+    Ok(json!({"assignments":picks,"estimate":estimate,"available":initial}))
+}
+
+// The launch preview never relaxes the cap. A projection can price the
+// unworkable suffix but cannot dispatch it or produce a launch token.
+fn rank_steps(
+    e: &Engine,
+    road: &Road,
+    keys: &Keys,
+    mut available: u64,
+    mut skip: usize,
+    projection: bool,
+) -> Res<Vec<(usize, mission::director::Pick)>> {
+    let team = road.plan.team.as_ref().ok_or("Select team")?;
+    let dir = Path::new(&road.project);
     let mut history = History::load(e, &road.project)?;
     history.adjustments = quality::adjustments(e, &road.project, &road.id, team)?;
     let rules = decisions::rules(e, &road.project)?;
-    let mut available = budget.saturating_sub(advisors::used(e)?).min(team.cap);
-    let initial = available;
     let mut picks = vec![];
     let mut touched = std::collections::BTreeSet::new();
-    let mut full = false;
+    // Future batches run against later commits. Do not promise cache hits there.
+    let mut full = projection && road.id.is_empty() && road.batch.is_some();
     let mut previous: Option<String> = None;
     let mut remaining = road
         .plan
@@ -704,8 +727,14 @@ fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {
             goal = p.describe(&goal)
         }
         for (wave, group) in mission::waves(&phase.steps, false)?.iter().enumerate() {
+            if skip > 0 {
+                skip -= 1;
+                remaining = remaining.saturating_sub(1);
+                full = true;
+                continue;
+            }
             let allow_cache = !full && !files.iter().any(|name| touched.contains(name));
-            let pick = Round {
+            let mut round = Round {
                 check: &road.plan.check,
                 previous: previous.as_deref().map(|name| (name, false)),
                 project: &road.project,
@@ -719,17 +748,24 @@ fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {
                 repair_from: None,
                 allow_cache,
                 remaining,
-            }
-            .rank(e, wave, &group[0])?;
+            };
+            let pick = match round.rank(e, wave, &group[0]) {
+                Ok(p) => p,
+                Err(_) if projection => {
+                    round.available = u64::MAX;
+                    round.rank(e, wave, &group[0])?
+                }
+                Err(msg) => return Err(msg),
+            };
             previous = Some(pick.model.clone());
             full |= pick.model == "Codex";
             touched.extend(files.iter().cloned());
             available = available.saturating_sub(pick.price);
             remaining = remaining.saturating_sub(1);
-            picks.push(json!({"index":index,"pick":pick}));
+            picks.push((index, pick));
         }
     }
-    Ok(json!({"assignments":picks,"estimate":initial-available,"available":initial}))
+    Ok(picks)
 }
 #[tauri::command]
 pub async fn road_preview(
@@ -744,6 +780,50 @@ pub async fn road_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn forecast_skips_verified_steps_and_never_charges() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, mut r) = setup(&tmp);
+        r.base = "test".into();
+        e.db.lock()
+            .unwrap()
+            .execute(
+                "UPDATE roads SET data=? WHERE id=?",
+                params![json!(r).to_string(), r.id],
+            )
+            .unwrap();
+        let old = Job {
+            id: "prior".into(),
+            project: r.project.clone(),
+            mode: "mission".into(),
+            stage: "paused".into(),
+            metadata: json!({"spec":{"road":{"id":r.id,"index":0}},"verified":1}),
+            ..Default::default()
+        };
+        e.save(&old, true).unwrap();
+        let quote = outlook::calculate(
+            &e,
+            &r.project,
+            outlook::Target::Road { id: r.id.clone() },
+            &Keys::new(),
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(quote["verified"], 1);
+        assert_eq!(quote["total"], 1);
+        assert_eq!(quote["blocked"]["phase"], 2);
+        assert_eq!(advisors::used(&e).unwrap(), 0);
+        assert!(outlook::calculate(
+            &e,
+            "other",
+            outlook::Target::Road { id: r.id },
+            &Keys::new(),
+            0
+        )
+        .await
+        .is_err());
+    }
     fn setup(tmp: &tempfile::TempDir) -> (Engine, Road) {
         let dir = tmp.path().join("project");
         fs::create_dir(&dir).unwrap();
@@ -952,6 +1032,45 @@ mod tests {
         r.plan.phases[1].steps = "Document in README style in example.md".into();
         r.plan.phases[1].files = "example.md".into();
         keep(e, r.project, r.plan, r.id).unwrap()
+    }
+    #[tokio::test]
+    async fn budget_shortfall_is_priced_without_authorizing_work() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, r) = setup(&tmp);
+        let r = coordinated(&e, r);
+        let q = outlook::calculate(
+            &e,
+            &r.project,
+            outlook::Target::Auto {
+                plan: Box::new(r.plan.clone()),
+            },
+            &offline(),
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(q["available"], 0);
+        assert!(q["api"].as_u64().unwrap() > 0);
+        assert_eq!(q["covered"], 0);
+        assert_eq!(q["codex"], 0);
+        assert_eq!(q["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(q["rounds"], 0);
+        assert!(!q.to_string().contains("fixture-key"));
+        assert!(preview(&e, &r, &offline(), 0).is_err());
+        assert_eq!(advisors::used(&e).unwrap(), 0);
+        let live = preview(&e, &r, &offline(), 250000).unwrap();
+        let priced = outlook::calculate(
+            &e,
+            &r.project,
+            outlook::Target::Road { id: r.id.clone() },
+            &offline(),
+            250000,
+        )
+        .await
+        .unwrap();
+        assert_eq!(live["estimate"], priced["api"]);
+        assert_eq!(priced["covered"], 2);
+        assert!(progress(&e, &r.id).unwrap().is_empty());
     }
     fn offline() -> Keys {
         Keys::from([

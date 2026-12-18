@@ -77,6 +77,8 @@ struct Job {
     profile: String,
     #[serde(skip)]
     meter: subscriptions::Meter,
+    #[serde(skip)]
+    next_kind: Option<&'static str>,
     tokens: u64,
     cached: u64,
     commands: u32,
@@ -601,7 +603,7 @@ pub fn run() {
             quality::team_quality,
             roadmap::architect::architect_plan,roadmap::cycle::project_cycle,
             roadmap::automatic::auto_plan,roadmap::automatic::auto_save,
-            roadmap::road_preview,roadmap::road_save,roadmap::road_get,roadmap::road_pending,roadmap::road_run,
+            roadmap::outlook::project_forecast,roadmap::road_preview,roadmap::road_save,roadmap::road_get,roadmap::road_pending,roadmap::road_run,
             editor_dirty,
             choose,
             snapshot,

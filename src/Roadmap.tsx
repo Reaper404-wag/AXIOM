@@ -8,6 +8,7 @@ import {
   type Team,
   type Forecast,
 } from "./Director";
+import { ProjectForecast } from "./ProjectForecast";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -719,6 +720,16 @@ export function Roadmap({
                 </div>
               )}
             </>
+          )}
+          {saved && road && !finished && !batch?.retired && (
+            <ProjectForecast
+              key={road.id + jobs.length}
+              project={path}
+              t={t}
+              target={{ scope: "road", id: road.id }}
+              keys={access.keys}
+              budget={access.budget}
+            />
           )}
           {saved && team && !road?.base && !batch?.retired && (
             <>

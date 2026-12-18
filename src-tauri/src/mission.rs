@@ -206,6 +206,14 @@ fn child_job(j: &Job, b: &mut Board, task: &str, role: &str) -> Job {
         id,
         task: task.into(),
         mode: role.into(),
+        next_kind: if role == "worker" {
+            b.waves
+                .get(b.cursor + 1)
+                .and_then(|row| row.first())
+                .map(|task| subscriptions::capacity::kind(task))
+        } else {
+            None
+        },
         source: j.id.clone(),
         project: j.project.clone(),
         base: j.base.clone(),

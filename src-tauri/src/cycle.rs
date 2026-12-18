@@ -468,6 +468,76 @@ fn reconcile(e: &Engine, path: &str, p: &mut Project, road: &mut Road) -> Res<St
     Ok(String::new())
 }
 
+fn stored(e: &Engine, path: &str) -> Res<Project> {
+    let raw: Option<String> =
+        e.db.lock()
+            .unwrap()
+            .query_row("SELECT data FROM cycles WHERE project=?", [path], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(err)?;
+    Ok(match raw {
+        Some(s) => serde_json::from_str(&s).map_err(err)?,
+        None => Project::default(),
+    })
+}
+
+// Walk a copy of the pending DAG. Only a real delivery can mutate the saved queue.
+pub(super) fn remaining_roads(e: &Engine, path: &str, revision: u64) -> Res<(Vec<Road>, u64)> {
+    let p = stored(e, path)?;
+    if p.revision != revision {
+        return Err("Очередь изменилась / Refresh project cycle".into());
+    }
+    let mut spec = p.spec.ok_or_else(invalid)?;
+    let (spent, held) = costs(e, path)?;
+    let cap = spec
+        .team
+        .as_ref()
+        .map_or(0, |t| t.cap)
+        .saturating_sub(spent.saturating_add(held));
+    let mut active = current(e, path)?.filter(|r| r.batch.as_ref().is_some_and(|b| !b.retired));
+    let mut roads = vec![];
+    while !spec.items.is_empty() {
+        let slots = spec.schedule(&p.delivered)?;
+        if slots.is_empty() {
+            return Err(invalid());
+        }
+        let ids = slots.iter().map(|s| s.id).collect::<Vec<_>>();
+        let r = if let Some(r) = active.take() {
+            if r.batch.as_ref().is_none_or(|b| b.ids != ids) {
+                return Err(invalid());
+            }
+            r
+        } else {
+            let batch = Batch {
+                ids: ids.clone(),
+                base: String::new(),
+                policy: String::new(),
+                retired: false,
+                regression: !p.delivered.is_empty() || !roads.is_empty(),
+            };
+            let plan = spec.compile(&slots, &batch, spent)?;
+            Road {
+                plan,
+                id: String::new(),
+                project: path.into(),
+                base: String::new(),
+                policy: String::new(),
+                deadline: 0,
+                fix_tests: false,
+                batch: Some(batch),
+            }
+        };
+        roads.push(r);
+        spec.items.retain(|i| !ids.contains(&i.id));
+        for item in &mut spec.items {
+            item.phase.after.retain(|d| !ids.contains(&(*d as u32)));
+        }
+    }
+    Ok((roads, cap))
+}
+
 fn action(
     e: &Engine,
     path: &str,
@@ -480,20 +550,7 @@ fn action(
     let _guard = e.road_lock.try_lock().map_err(|_| "Busy")?;
     let (_lease, _rx) = e.acquire("project-cycle")?;
     e.memory(path)?;
-    let mut p: Project = {
-        let raw: Option<String> =
-            e.db.lock()
-                .unwrap()
-                .query_row("SELECT data FROM cycles WHERE project=?", [path], |r| {
-                    r.get(0)
-                })
-                .optional()
-                .map_err(err)?;
-        match raw {
-            Some(s) => serde_json::from_str(&s).map_err(err)?,
-            None => Project::default(),
-        }
-    };
+    let mut p = stored(e, path)?;
     let mut road = current(e, path)?;
     let (spent, held) = costs(e, path)?;
     let before = p.revision;
@@ -615,6 +672,36 @@ mod tests {
         action(&e, &path, "save", 0, "", Some(s), None).unwrap();
         let snap = action(&e, &path, "prepare", 1, "", None, None).unwrap();
         (e, path, snap["road"].as_str().unwrap().to_string())
+    }
+    #[tokio::test]
+    async fn whole_queue_prices_dependencies_and_acceptance_without_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = spec();
+        s.audit = true;
+        let (e, path, id) = create(&tmp, s);
+        let before = snapshot(&e, &path);
+        let revision = before["project"]["revision"].as_u64().unwrap();
+        let result = outlook::calculate(
+            &e,
+            &path,
+            outlook::Target::Cycle { revision },
+            &Keys::new(),
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["total"], 4);
+        assert_eq!(result["stages"][0]["titles"][0], "Percentage");
+        assert_eq!(result["stages"][1]["titles"][0], "Examples");
+        // Offline default has 5% remaining. Refills cannot unlock actual execution.
+        assert_eq!(result["covered"], 0);
+        assert_eq!(result["rounds"], 1);
+        assert_eq!(result["rows"][1]["work"]["kind"], "read");
+        assert_eq!(result["rows"][2]["work"]["kind"], "docs");
+        assert!(!result.to_string().contains("@example.invalid"));
+        assert_eq!(snapshot(&e, &path), before);
+        assert!(progress(&e, &id).unwrap().is_empty());
+        assert!(remaining_roads(&e, &path, revision + 1).is_err());
     }
     fn snapshot(e: &Engine, path: &str) -> Value {
         action(e, path, "load", 0, "", None, None).unwrap()

@@ -113,8 +113,8 @@ export function Profiles({ project, t, reserve }: Props) {
       </small>
       <p>
         {t(
-          "Перед шагом Codex выбирается разрешённый вход с наибольшим запасом. Резерв",
-          "Each Codex step uses the eligible login with most headroom. Reserve",
+          "AXIOM подбирает профиль Codex по типу задачи, расходу и доступной квоте. Резерв",
+          "Codex routing considers task type, usage and available quota. Reserve",
         )}{" "}
         {reserve}%.{" "}
         {t(

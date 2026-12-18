@@ -1,3 +1,4 @@
+import { ProjectForecast } from "./ProjectForecast";
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -70,6 +71,7 @@ export function ProjectCycle({
   goal,
   t,
   reserve,
+  budget,
   keys,
   excerpt,
   skills,
@@ -346,6 +348,16 @@ export function ProjectCycle({
           " · " + t("резерв", "held") + " " + usd(snapshot.held)}{" "}
         · {t("все этапы проекта", "all project batches")}
       </small>
+      {!draft && visible && spec.items.length > 0 && (
+        <ProjectForecast
+          key={snapshot.road + snapshot.status + snapshot.last}
+          project={path}
+          t={t}
+          target={{ scope: "cycle", revision: snapshot.project.revision }}
+          keys={keys}
+          budget={Math.floor(+budget * 1e6)}
+        />
+      )}
       {complete && (
         <b className="cycle-done">
           {t(

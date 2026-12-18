@@ -1,3 +1,4 @@
+import { ProjectForecast } from "./ProjectForecast";
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -281,6 +282,13 @@ export function AutoTask({
           <code>{suites[plan.check]}</code>
         </div>
       </div>
+      <ProjectForecast
+        project={project}
+        t={t}
+        target={{ scope: "auto", plan }}
+        keys={solo ? {} : keys}
+        budget={draft.budget}
+      />
       <div className="auto-phases">
         {plan.phases.map((p, i) => {
           const assigned =

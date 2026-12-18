@@ -1479,3 +1479,132 @@ aside .scroll {
   border: 1px solid var(--line);
   border-radius: 8px;
 }
+
+/* Subscription forecast */
+.quota-plan {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+  padding: 13px;
+  background: #18191f;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+.quota-plan small {
+  font-size: 11px;
+  color: #aaaab8;
+}
+.qp-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.qp-head > svg,
+.qp-detail summary,
+.qp-metrics b {
+  color: var(--lav);
+}
+.qp-head button,
+.qp-head code {
+  margin-left: auto;
+}
+.qp-head button {
+  font-size: 11px;
+  min-height: 26px;
+}
+.qp-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.4fr;
+  gap: 8px;
+}
+.qp-metrics b {
+  display: block;
+  font: 13px/1.7 var(--mono);
+}
+.quota-plan .qp-risk,
+.qp-alert,
+.qp-step.later small {
+  color: #f3be8c;
+}
+.qp-alert {
+  padding: 8px 11px;
+  background: #30251f;
+  border-left: 2px solid #d79962;
+  border-radius: 4px;
+}
+.qp-account {
+  display: grid;
+  gap: 4px;
+}
+.qp-bar {
+  position: relative;
+  display: flex;
+  background: #303039;
+  height: 6px;
+  border-radius: 5px;
+}
+.qp-bar i {
+  background: #9cd8c1;
+  border-radius: 4px 0 0 4px;
+}
+.qp-bar em {
+  background: repeating-linear-gradient(
+    120deg,
+    #8878ba,
+    #8878ba 2px,
+    #62578b 2px,
+    #62578b 4px
+  );
+}
+.qp-bar span {
+  position: absolute;
+  width: 2px;
+  background: #ffe0ac;
+  top: -2px;
+  bottom: -2px;
+}
+.qp-detail {
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+}
+.qp-detail summary {
+  cursor: pointer;
+}
+.qp-detail select {
+  width: 100%;
+  margin: 7px 0;
+}
+.qp-step {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) minmax(60px, 30%);
+  gap: 6px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+.qp-step span {
+  font: 11px/1.7 var(--mono);
+  color: #bab2cf;
+}
+.qp-step div:last-child {
+  text-align: right;
+}
+.qp-step small,
+.qp-detail > small {
+  display: block;
+}
+.qp-detail > small {
+  margin-top: 7px;
+}
+@container (max-width:480px) {
+  .qp-metrics {
+    grid-template-columns: 1fr 1fr;
+  }
+  .qp-metrics div:last-child {
+    grid-column: span 2;
+  }
+}

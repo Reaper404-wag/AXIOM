@@ -1,6 +1,8 @@
 //! Isolated CLI profiles. Only the provider's CLI reads its credentials.
 //! Project grants pin a managed profile to the account that was approved.
 use super::*;
+#[path = "capacity.rs"]
+pub mod capacity;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 use std::time::Duration;
@@ -28,6 +30,8 @@ pub struct Meter {
     pub extra: i64,
     #[serde(skip)]
     pub initial: Option<i64>,
+    #[serde(skip)]
+    observed: bool,
 }
 fn label(v: &Value) -> String {
     v.as_str()
@@ -115,6 +119,8 @@ impl Meter {
         let left = self.left();
         if initial {
             self.initial = left;
+        } else {
+            self.observed = left.is_some();
         }
         left
     }
@@ -276,21 +282,17 @@ fn role(j: &Job) -> &str {
     if matches!(j.mode.as_str(), "ask" | "plan") {
         "read"
     } else {
-        "edit"
+        capacity::kind(&j.task)
     }
 }
 fn margin(e: &Engine, id: &str, role: &str) -> Res<i64> {
-    let peak: i64 =
-        e.db.lock()
-            .unwrap()
-            .query_row(
-                "SELECT COALESCE(MAX(used),0) FROM
-        (SELECT used FROM quota_samples WHERE id=? AND role=? ORDER BY rowid DESC LIMIT 8)",
-                params![id, role],
-                |r| r.get(0),
-            )
-            .map_err(err)?;
-    Ok((peak + 2).clamp(if role == "read" { 3 } else { 5 }, 30))
+    Ok(capacity::rate(e, id, role)?.guard)
+}
+fn eligible(e: &Engine, path: &str) -> Res<Vec<Profile>> {
+    Ok(list(e, path)?
+        .into_iter()
+        .filter(|p| p.enabled && p.kind == "codex")
+        .collect())
 }
 pub(super) struct Slot<'a> {
     e: &'a Engine,
@@ -312,7 +314,7 @@ impl Drop for Slot<'_> {
 impl Slot<'_> {
     pub fn finish(&self, j: &Job) {
         if let (Some(a), Some(b)) = (j.meter.initial, j.remaining) {
-            if b <= a {
+            if b < a || (b == a && j.meter.observed) {
                 let db = self.e.db.lock().unwrap();
                 let _ = db.execute(
                     "INSERT INTO quota_samples VALUES(?,?,?)",
@@ -328,10 +330,7 @@ pub(super) async fn select<'a>(
     j: &mut Job,
     stop: &mut watch::Receiver<bool>,
 ) -> Res<Slot<'a>> {
-    let profiles = list(e, &j.project)?
-        .into_iter()
-        .filter(|p| p.enabled && p.kind == "codex")
-        .collect::<Vec<_>>();
+    let profiles = eligible(e, &j.project)?;
     let single = profiles.len() == 1 && profiles[0].id == "default" && profiles[0].pin.is_empty();
     let readings = if single {
         BTreeMap::new()
@@ -341,37 +340,15 @@ pub(super) async fn select<'a>(
     if *stop.borrow() {
         return Err("Stopped".into());
     }
-    let mut seen = BTreeSet::new();
-    let mut best = None;
     let mut active = e.slots.lock().unwrap();
-    for p in profiles {
-        let (key, left) = if single {
-            ("default".to_owned(), 100)
-        } else {
-            let Some(m) = readings.get(&p.id) else {
-                continue;
-            };
-            if m.identity.is_empty()
-                || (!p.pin.is_empty() && m.identity != p.pin)
-                || !seen.insert(m.identity.clone())
-            {
-                continue;
-            }
-            let Some(n) = m.left() else { continue };
-            (m.identity.clone(), n)
-        };
-        let pad = margin(e, &p.id, role(j))?;
-        let extra = pad + active.get(&key).copied().unwrap_or_default();
-        let free = left - i64::from(j.reserve) - extra;
-        if free > 0
-            && best
-                .as_ref()
-                .is_none_or(|(score, _, _, _, _)| free > *score)
-        {
-            best = Some((free, p, key, pad, extra))
-        }
-    }
-    let (_,p,key,pad,extra)=best.ok_or("Нет разрешённого профиля Codex с запасом квоты / No eligible Codex profile with quota headroom")?;
+    let mut accounts = capacity::pool(e, profiles, &readings, single, &active)?;
+    let index=capacity::choose(&accounts,j.reserve,role(j),j.next_kind)
+      .ok_or("Недостаточно квоты Codex. Проверьте прогноз и разрешения профилей / No eligible Codex profile with quota headroom")?;
+    let account = accounts.swap_remove(index);
+    let pad = account.price(role(j)).guard;
+    let extra = pad + account.held;
+    let key = account.key;
+    let p = account.profile;
     *active.entry(key.clone()).or_default() += pad;
     j.profile = p.name;
     j.meter = Meter {
@@ -769,6 +746,25 @@ mod tests {
         };
         let slot = select(&e, &mut j, &mut stop).await.unwrap();
         assert_eq!(slot.id, id);
+        let preview = capacity::project(
+            &e,
+            &path,
+            20,
+            &[capacity::Step {
+                batch: 1,
+                phase: 1,
+                step: 1,
+                model: "Codex".into(),
+                kind: "read",
+                api: 0,
+            }],
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview["rows"][0]["name"], j.profile);
+        assert_eq!(preview["rows"][0]["left"], 86);
+        assert!(!preview.to_string().contains("example.invalid"));
         assert_eq!(j.profile, "Spare");
         assert_eq!(j.meter.extra, 3);
         let second = select(&e, &mut j, &mut stop).await.unwrap();
