@@ -752,8 +752,10 @@ export function Roadmap({
                     ).join(" + ")}
                   </b>
                   <b>
-                    {t("Оценка API", "API estimate")} · {usd(forecast.estimate)}{" "}
-                    / {usd(forecast.available)}
+                    {t("Прогноз API", "API forecast")} ~
+                    {usd(forecast.expected ?? forecast.estimate)} ·{" "}
+                    {t("резерв", "reserved")} {usd(forecast.estimate)} /{" "}
+                    {usd(forecast.available)}
                   </b>
                   <small>
                     {t(

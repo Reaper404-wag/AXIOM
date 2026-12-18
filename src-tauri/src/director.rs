@@ -4,6 +4,8 @@ use super::*;
 use std::collections::BTreeMap;
 #[path = "calibration.rs"]
 mod calibration;
+#[path = "feedback.rs"]
+mod feedback;
 use calibration::{Context as TaskContext, Signal, Trials};
 
 fn evidence(passed: i32, failed: i32) -> i32 {
@@ -64,6 +66,8 @@ pub struct Candidate {
     continuity: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     signal: Option<Signal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prediction: Option<feedback::Prediction>,
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Pick {
@@ -86,6 +90,8 @@ pub struct Pick {
     paid: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     baseline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<(String, String)>,
 }
 impl Pick {
     pub(super) fn receipt(&mut self, w: &Job, provider: &str, wave: usize) {
@@ -103,6 +109,7 @@ pub struct History {
     pub adjustments: BTreeMap<String, i32>,
     counts: Scores,
     trials: Trials,
+    book: feedback::Book,
     gaps: BTreeMap<(String, String), i32>,
     seen: BTreeSet<(String, String, String)>,
     learn: bool,
@@ -111,11 +118,15 @@ impl History {
     pub fn load(e: &Engine, path: &str) -> Res<Self> {
         Self::with_current(e, path, &[])
     }
+    pub(crate) fn report(&self) -> Value {
+        self.book.report()
+    }
     fn with_current(e: &Engine, path: &str, picks: &[Pick]) -> Res<Self> {
         let mut history = Self {
             adjustments: Default::default(),
             counts: memory::outcomes(e, path)?,
             trials: Trials::default(),
+            book: Default::default(),
             gaps: BTreeMap::new(),
             seen: BTreeSet::new(),
             learn: false,
@@ -126,23 +137,33 @@ impl History {
         }
         history.learn = true;
         // The current mission has fresher results than the latest saved checkpoint.
-        history.include(picks);
+        history.include_valid(picks, true);
         // Only visible project evidence. A restored job can contain earlier
         // decisions, so deduplicate by patch, model and intent.
-        let mut q=db.prepare("SELECT coalesce(json_extract(j.data,'$.metadata.picks'),'[]') FROM evidence v JOIN jobs j ON v.job=j.id
+        let mut q=db.prepare("SELECT coalesce(json_extract(j.data,'$.metadata.picks'),'[]'),coalesce(json_extract(j.data,'$.metadata.accept.manual'),'')='',coalesce(json_extract(j.data,'$.held'),0)=0 FROM evidence v JOIN jobs j ON v.job=j.id
         WHERE v.project=? AND v.hidden=0 AND json_extract(v.details,'$.directed')=1
         ORDER BY v.updated DESC, v.job DESC LIMIT 100").map_err(err)?;
         let rows = q
-            .query_map([path], |r| r.get::<_, String>(0))
+            .query_map([path], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, bool>(1)? && r.get::<_, bool>(2)?,
+                ))
+            })
             .map_err(err)?;
         for row in rows {
-            let picks: Vec<Pick> = serde_json::from_str(&row.map_err(err)?).map_err(err)?;
-            history.include(&picks);
+            let (raw, reliable) = row.map_err(err)?;
+            let picks: Vec<Pick> = serde_json::from_str(&raw).map_err(err)?;
+            history.include_valid(&picks, reliable);
         }
         Ok(history)
     }
+    #[cfg(test)]
     fn include(&mut self, picks: &[Pick]) {
-        if !self.learn {
+        self.include_valid(picks, true)
+    }
+    fn include_valid(&mut self, picks: &[Pick], reliable: bool) {
+        if !self.learn || !reliable {
             return;
         }
         for p in picks.iter().rev() {
@@ -156,6 +177,7 @@ impl History {
                 continue;
             }
             self.trials.add(p);
+            self.book.observe(p);
             if matches!(p.verdict.as_str(), "gap" | "control") {
                 *self
                     .gaps
@@ -275,6 +297,7 @@ impl Round<'_> {
                 gaps,
                 continuity,
                 signal: None,
+                prediction: None,
             });
         }
         let context = if self.history.learn {
@@ -300,10 +323,47 @@ impl Round<'_> {
                 baseline = original;
             }
         }
+        let stamp = if self.history.learn
+            && self.team.quality == "auto"
+            && !matches!(self.check, "git" | "")
+        {
+            let original = options
+                .iter()
+                .filter(|c| c.price <= self.available)
+                .min_by_key(|c| order(c))
+                .map(|c| c.model.clone());
+            let mut changed = false;
+            for c in options
+                .iter_mut()
+                .filter(|c| !c.cached && c.price <= self.available)
+            {
+                let prediction =
+                    self.history
+                        .book
+                        .predict(c, kind, self.check, self.repair_from.is_some());
+                c.score += prediction.points;
+                changed |= prediction.points != 0;
+                c.prediction = Some(prediction);
+            }
+            if changed && baseline.is_none() {
+                baseline = original
+            }
+            let mut names = self.files.to_vec();
+            names.sort();
+            Some((
+                self.check.to_owned(),
+                editor::digest(
+                    json!([names, task.split_whitespace().collect::<Vec<_>>()]).to_string(),
+                ),
+            ))
+        } else {
+            None
+        };
         options.sort_by(|a, b| order(a).cmp(&order(b)));
         let best=options.iter().find(|c|c.price<=self.available).ok_or_else(||
             format!("Шаг {} · нет доступного исполнителя в пределах бюджета и файлов / No eligible worker",wave+1))?;
         Ok(Pick {
+            stamp,
             wave,
             context,
             baseline,

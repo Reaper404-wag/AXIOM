@@ -12,6 +12,7 @@ type Step = {
   model: string;
   kind: string;
   api: number;
+  expected?: number;
 };
 type Report = {
   at: number;
@@ -23,6 +24,7 @@ type Report = {
   verified: number;
   api: number;
   available: number;
+  expected?: number;
   cold: number;
   rounds: number;
   unavailable: number;
@@ -167,10 +169,17 @@ export function ForecastResult({ t, r }: { t: T; r: Report }) {
           </b>
         </div>
         <div>
-          <small>{t("API · план / доступно", "API · plan / available")}</small>
+          <small>
+            {t("API · резерв / доступно", "API · reserved / available")}
+          </small>
           <b className={r.api > r.available ? "qp-risk" : ""}>
             {usd(r.api)} / {usd(r.available)}
           </b>
+          {!!r.api && (
+            <small>
+              {t("Прогноз", "Forecast")} ~{usd(r.expected ?? r.api)}
+            </small>
+          )}
         </div>
       </div>
       {r.verified > 0 && (
@@ -317,7 +326,7 @@ export function ForecastResult({ t, r }: { t: T; r: Report }) {
                     cost +
                     t(" п.п.", " pp") +
                     (samples != null && samples < 3 ? " *" : "")
-                  : usd(w.api)}
+                  : usd(w.expected ?? w.api)}
               </small>
             </div>
           </div>

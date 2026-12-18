@@ -213,6 +213,7 @@ mod tests {
             context: Some(context(file, n)),
             paid,
             baseline: None,
+            stamp: None,
         }
     }
     fn candidate(model: &str, score: i32) -> Candidate {
@@ -226,6 +227,7 @@ mod tests {
             gaps: 0,
             continuity: 0,
             signal: None,
+            prediction: None,
         }
     }
     fn history() -> History {
@@ -234,6 +236,7 @@ mod tests {
             counts: Default::default(),
             gaps: Default::default(),
             trials: Default::default(),
+            book: Default::default(),
             seen: Default::default(),
             learn: true,
         }

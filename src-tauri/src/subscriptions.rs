@@ -3,11 +3,19 @@
 use super::*;
 #[path = "capacity.rs"]
 pub mod capacity;
+#[path = "measurements.rs"]
+pub mod measurements;
+#[derive(Default)]
+pub struct Active {
+    held: i64,
+    overlap: bool,
+}
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 use std::time::Duration;
 
 pub fn init(db: &Connection) -> Res<()> {
+    measurements::init(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, label TEXT UNIQUE, kind TEXT);
         CREATE TABLE IF NOT EXISTS profile_access(project TEXT, id TEXT, identity TEXT, PRIMARY KEY(project,id));
         CREATE TABLE IF NOT EXISTS quota_samples(id TEXT, role TEXT, used INTEGER);").map_err(err)
@@ -32,6 +40,12 @@ pub struct Meter {
     pub initial: Option<i64>,
     #[serde(skip)]
     observed: bool,
+    #[serde(skip)]
+    changed: bool,
+    #[serde(skip)]
+    forecast: i64,
+    #[serde(skip)]
+    fast: bool,
 }
 fn label(v: &Value) -> String {
     v.as_str()
@@ -76,6 +90,14 @@ fn window(win: &Value, claude: bool, duration: Option<i64>) -> Option<Window> {
     })
 }
 impl Meter {
+    pub fn prepare_default(&mut self, e: &Engine, path: &str, kind: &str) -> Res<()> {
+        if self.fast {
+            let base = capacity::rate(e, "default", kind)?;
+            let adjusted = measurements::adjust(e, path, "default", &self.identity, kind, base)?;
+            self.forecast = adjusted.typical;
+        }
+        Ok(())
+    }
     pub fn account(&mut self, account: &Value) -> Res<()> {
         self.identity = identity(account);
         if !self.expected.is_empty() && self.identity != self.expected {
@@ -83,6 +105,10 @@ impl Meter {
         }
         self.plan = label(&account["planType"]);
         Ok(())
+    }
+    pub(super) fn begin_turn(&mut self) {
+        self.observed = false;
+        self.initial = self.left();
     }
     pub fn update(&mut self, data: &Value, initial: bool) -> Option<i64> {
         let limits = if data["rateLimitsByLimitId"]["codex"].is_object() {
@@ -104,10 +130,24 @@ impl Meter {
                 continue;
             }
             let Some(win) = window(w, false, None) else {
+                self.changed = true;
                 self.windows.clear();
                 return None;
             };
             found.push(win);
+        }
+        if initial {
+            self.changed = false;
+            self.observed = false;
+        } else if self.initial.is_some()
+            && (self.windows.len() != found.len()
+                || self
+                    .windows
+                    .iter()
+                    .zip(&found)
+                    .any(|(a, b)| a.reset != b.reset || a.minutes != b.minutes || b.left > a.left))
+        {
+            self.changed = true;
         }
         // Never allow a partial notification to raise the remaining quota.
         if !initial && found.len() < self.windows.len() && !found.is_empty() {
@@ -278,7 +318,7 @@ async fn inspect(home: &Path, items: &[Profile]) -> BTreeMap<String, Meter> {
     }
     result
 }
-fn role(j: &Job) -> &str {
+pub(super) fn role(j: &Job) -> &'static str {
     if matches!(j.mode.as_str(), "ask" | "plan") {
         "read"
     } else {
@@ -304,25 +344,17 @@ impl Drop for Slot<'_> {
     fn drop(&mut self) {
         let mut active = self.e.slots.lock().unwrap();
         if let Some(v) = active.get_mut(&self.key) {
-            *v -= self.reserved;
-            if *v <= 0 {
+            v.held -= self.reserved;
+            if v.held <= 0 {
                 active.remove(&self.key);
             }
         }
     }
 }
 impl Slot<'_> {
-    pub fn finish(&self, j: &Job) {
-        if let (Some(a), Some(b)) = (j.meter.initial, j.remaining) {
-            if b < a || (b == a && j.meter.observed) {
-                let db = self.e.db.lock().unwrap();
-                let _ = db.execute(
-                    "INSERT INTO quota_samples VALUES(?,?,?)",
-                    params![self.id, role(j), a - b],
-                );
-                let _=db.execute("DELETE FROM quota_samples WHERE rowid NOT IN (SELECT rowid FROM quota_samples ORDER BY rowid DESC LIMIT 300)",[]);
-            }
-        }
+    pub fn finish(&self, j: &Job, completed: bool) {
+        // A telemetry write failure must never replay a paid turn.
+        let _ = measurements::save(self, j, completed);
     }
 }
 pub(super) async fn select<'a>(
@@ -341,17 +373,22 @@ pub(super) async fn select<'a>(
         return Err("Stopped".into());
     }
     let mut active = e.slots.lock().unwrap();
-    let mut accounts = capacity::pool(e, profiles, &readings, single, &active)?;
+    let mut accounts = capacity::pool(e, &j.project, profiles, &readings, single, &active)?;
     let index=capacity::choose(&accounts,j.reserve,role(j),j.next_kind)
       .ok_or("Недостаточно квоты Codex. Проверьте прогноз и разрешения профилей / No eligible Codex profile with quota headroom")?;
     let account = accounts.swap_remove(index);
-    let pad = account.price(role(j)).guard;
+    let rate = account.price(role(j));
+    let pad = rate.guard;
     let extra = pad + account.held;
     let key = account.key;
     let p = account.profile;
-    *active.entry(key.clone()).or_default() += pad;
+    let usage = active.entry(key.clone()).or_default();
+    usage.overlap |= usage.held > 0;
+    usage.held += pad;
     j.profile = p.name;
     j.meter = Meter {
+        fast: single,
+        forecast: rate.typical,
         expected: if single { String::new() } else { key.clone() },
         extra,
         ..Default::default()
@@ -603,7 +640,12 @@ async fn manage(
             get()?;
             let mut db = e.db.lock().unwrap();
             let tx = db.transaction().map_err(err)?;
-            for table in ["profiles", "profile_access", "quota_samples"] {
+            for table in [
+                "profiles",
+                "profile_access",
+                "quota_samples",
+                "quota_feedback",
+            ] {
                 tx.execute(&format!("DELETE FROM {table} WHERE id=?"), [id])
                     .map_err(err)?;
             }
@@ -761,6 +803,7 @@ mod tests {
                 model: "Codex".into(),
                 kind: "read",
                 api: 0,
+                expected: 0,
             }],
             0,
         )
@@ -774,10 +817,26 @@ mod tests {
         let second = select(&e, &mut j, &mut stop).await.unwrap();
         assert_eq!(j.meter.extra, 6);
         drop(second);
+        j.id = "sample".into();
+        j.response_id = "T".into();
         j.remaining = Some(70);
         j.meter.initial = Some(90);
-        slot.finish(&j);
+        j.meter.identity = "fixture".into();
+        j.meter.observed = true;
+        slot.finish(&j, true);
         drop(slot);
+        assert_eq!(margin(&e, &id, "read").unwrap(), 3);
+        assert_eq!(
+            measurements::report(&e.db.lock().unwrap(), &path).unwrap()["excluded"]["overlap"],
+            1
+        );
+        let fresh = select(&e, &mut j, &mut stop).await.unwrap();
+        j.id = "new".into();
+        j.meter.initial = Some(90);
+        j.meter.identity = "fixture".into();
+        j.meter.observed = true;
+        fresh.finish(&j, true);
+        drop(fresh);
         assert!(e.slots.lock().unwrap().is_empty());
         assert_eq!(margin(&e, &id, "read").unwrap(), 22);
         assert_eq!(margin(&e, &id, "edit").unwrap(), 5);

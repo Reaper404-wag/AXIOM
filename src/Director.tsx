@@ -27,6 +27,13 @@ export type PickInfo = {
     score: number;
     gaps?: number;
     continuity?: number;
+    prediction?: {
+      samples: number;
+      receipts: number;
+      points: number;
+      success: number;
+      expected: number;
+    };
     signal?: {
       exact: boolean;
       passed: number;
@@ -43,6 +50,7 @@ export type PickInfo = {
   }[];
 };
 export type Forecast = {
+  expected?: number;
   estimate: number;
   available: number;
   assignments: { index: number; pick: PickInfo }[];
@@ -329,6 +337,33 @@ export function Choices({
                       : usd(o.price)}
                 </span>
               </div>
+              {o.prediction && (
+                <div className="choice-detail">
+                  <span>
+                    {o.prediction.samples < 3
+                      ? t("Начальная оценка", "Initial estimate")
+                      : t("Прогноз успеха", "Pass forecast")}{" "}
+                    {o.prediction.success}% · n={o.prediction.samples}
+                  </span>
+                  {o.prediction.points !== 0 && (
+                    <span>
+                      {t("Поправка", "Adjustment")}{" "}
+                      {o.prediction.points > 0 ? "+" : ""}
+                      {o.prediction.points}
+                    </span>
+                  )}
+                  {o.price > 0 && (
+                    <span>
+                      API ~{usd(o.prediction.expected)} ·{" "}
+                      {o.prediction.receipts < 3
+                        ? t("половина резерва", "half reserve")
+                        : t("по расходу", "based on spend") +
+                          " × " +
+                          o.prediction.receipts}
+                    </span>
+                  )}
+                </div>
+              )}
               {o.signal && (
                 <div className="choice-detail">
                   <span>

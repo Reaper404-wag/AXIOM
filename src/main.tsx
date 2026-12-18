@@ -1,3 +1,4 @@
+import { ForecastHistory } from "./ForecastHistory";
 import { Maintenance, useMaintenance } from "./Maintenance";
 import { Profiles, Handoff } from "./Profiles";
 import { AutoTask } from "./AutoTask";
@@ -1659,7 +1660,12 @@ function App() {
                 </button>
               </>
             )}
-            {modal === "memory" && path && <Handoff project={path} t={t} />}
+            {modal === "memory" && path && (
+              <>
+                <ForecastHistory key={path} path={path} t={t} />
+                <Handoff project={path} t={t} />
+              </>
+            )}
             {modal === "history" && (
               <div className="picker">
                 {!data.jobs.length && (

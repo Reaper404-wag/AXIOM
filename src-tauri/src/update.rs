@@ -43,6 +43,9 @@ fn version(s: &str) -> Res<[u32; 3]> {
     Ok(parts)
 }
 fn release(data: &Value) -> Res<Option<String>> {
+    release_for(data, VERSION)
+}
+fn release_for(data: &Value, installed: &str) -> Res<Option<String>> {
     if data["draft"] != false || data["prerelease"] != false || data["author"]["id"] != 141778743 {
         return Err(INVALID.into());
     }
@@ -50,7 +53,7 @@ fn release(data: &Value) -> Res<Option<String>> {
         .as_str()
         .and_then(|v| v.strip_prefix('v'))
         .ok_or(INVALID)?;
-    if version(v)? <= version(VERSION)? {
+    if version(v)? <= version(installed)? {
         return Ok(None);
     }
     let name = format!("AXIOM-{v}-windows-x64.zip");
@@ -204,17 +207,17 @@ pub fn check_version() -> Res<()> {
     );
     Ok(())
 }
-async fn check(root: &Path, cached: bool) -> Res<Option<String>> {
+async fn check(root: &Path, cached: bool, installed: &str) -> Res<Option<String>> {
     if cached && root.join(PENDING).is_file() {
         if let Ok(pkg) = Package::load(root) {
-            if version(&pkg.v)? > version(VERSION)? {
+            if version(&pkg.v)? > version(installed)? {
                 return Ok(Some(pkg.v));
             }
         }
     }
     let c = client()?;
     let json = latest(&c).await?;
-    let Some(v) = release(&json)? else {
+    let Some(v) = release_for(&json, installed)? else {
         return Ok(None);
     };
     let url = format!("{ROOT}/v{v}/AXIOM-{v}-windows-x64.zip");
@@ -246,7 +249,7 @@ pub async fn software_update(state: State<'_, Engine>, op: String) -> Res<Value>
             if op == "auto" && failed.is_file() {
                 return Err("Установка не удалась. Проверьте обновления вручную / Installation failed. Check manually".into());
             }
-            let result = check(&root, !failed.exists()).await;
+            let result = check(&root, !failed.exists(), VERSION).await;
             state.trace(TestEvent::UpdateCheck, result.as_ref().err());
             pending = result?;
             if pending.is_some() && failed.exists() {
@@ -261,7 +264,7 @@ pub async fn software_update(state: State<'_, Engine>, op: String) -> Res<Value>
 
 // Apply only at startup. The old GUI launches the verified next CLI from
 // a fresh sibling directory, then exits to release both Windows images.
-fn home() -> Res<PathBuf> {
+pub(crate) fn home() -> Res<PathBuf> {
     Ok(
         PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(STORAGE)?)
             .join("local.axiom.workbench"),
@@ -325,7 +328,9 @@ pub fn boot() -> bool {
     let (Ok(root), Ok(data)) = (folder(), home()) else {
         return false;
     };
-    if !std::env::current_exe().is_ok_and(|p| p == root.join(GUI)) {
+    if !std::env::current_exe()
+        .is_ok_and(|p| p.file_name().is_some_and(|s| s.eq_ignore_ascii_case(GUI)))
+    {
         return false;
     }
     prepare(&root, &data).unwrap_or_else(|_| {
@@ -518,6 +523,27 @@ pub fn verify_release(path: &Path) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Opt-in release test. Stages only into a new temporary directory,
+    // never launches an executable and never overwrites an installation.
+    #[tokio::test]
+    #[ignore = "requires the matching public release and GitHub access"]
+    async fn stage_published_upgrade() {
+        let previous = std::env::var("AXIOM_PREVIOUS_RELEASE").unwrap();
+        assert!(version(&previous).unwrap() < version(VERSION).unwrap());
+        let target = PathBuf::from(std::env::var_os("AXIOM_RELEASE_TEST_PARENT").unwrap())
+            .canonicalize()
+            .unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix("published-upgrade-")
+            .tempdir_in(target)
+            .unwrap();
+        let v = check(dir.path(), false, &previous).await.unwrap().unwrap();
+        assert_eq!(v, VERSION);
+        let pkg = Package::load(dir.path()).unwrap();
+        assert_eq!(pkg.v, VERSION);
+        assert!(pkg.binary(GUI).is_ok() && pkg.binary(CLI).is_ok());
+        println!("Verified {} -> {} in {:?}", previous, VERSION, dir.keep());
+    }
     fn fixture() -> Package {
         let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for (name, b) in [

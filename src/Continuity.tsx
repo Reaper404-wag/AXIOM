@@ -1,3 +1,4 @@
+import { ForecastHistory } from "./ForecastHistory";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -196,6 +197,9 @@ export function Experience({ t, path }: { t: T; path: string }) {
           "AXIOM saves paths and check outcomes. Codex may receive up to four relevant records including your notes. Disabling keeps the archive. Forgetting preserves the original task.",
         )}
       </small>
+      {report?.enabled && (
+        <ForecastHistory key={path} path={path} t={t} tick={tick} />
+      )}
       {!!report?.count && (
         <input
           type="search"

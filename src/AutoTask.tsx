@@ -274,8 +274,14 @@ export function AutoTask({
         <div>
           <small>{t("API · прогноз / лимит", "API · forecast / cap")}</small>
           <b>
-            {usd(quote?.estimate || 0)} / {usd(plan.team?.cap || 0)}
+            {usd(quote?.expected ?? quote?.estimate ?? 0)} /{" "}
+            {usd(plan.team?.cap || 0)}
           </b>
+          {!!quote?.estimate && (
+            <small>
+              {t("Резерв", "Reserved")} {usd(quote.estimate)}
+            </small>
+          )}
         </div>
         <div>
           <small>{t("Проверка каждого шага", "After each step")}</small>

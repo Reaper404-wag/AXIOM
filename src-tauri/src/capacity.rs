@@ -13,8 +13,9 @@ pub fn kind(task: &str) -> &'static str {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Rate {
     pub guard: i64,
-    typical: i64,
-    samples: usize,
+    pub typical: i64,
+    pub samples: usize,
+    pub uncertainty: i64,
 }
 fn estimate(mut drops: Vec<i64>, role: &str) -> Rate {
     drops.sort_unstable();
@@ -37,6 +38,7 @@ fn estimate(mut drops: Vec<i64>, role: &str) -> Rate {
         guard,
         typical,
         samples: n,
+        uncertainty: 0,
     }
 }
 pub(super) fn rate(e: &Engine, id: &str, role: &str) -> Res<Rate> {
@@ -47,7 +49,11 @@ pub(super) fn rate(e: &Engine, id: &str, role: &str) -> Res<Rate> {
         .map_err(err)?
         .collect::<Result<Vec<i64>, _>>()
         .map_err(err)?;
-    Ok(estimate(drops, role))
+    let safety = estimate(drops, role);
+    Ok(Rate {
+        guard: safety.guard,
+        ..estimate(vec![], role)
+    })
 }
 
 #[derive(Clone)]
@@ -79,10 +85,11 @@ impl Account {
 }
 pub(super) fn pool(
     e: &Engine,
+    project: &str,
     profiles: Vec<Profile>,
     readings: &BTreeMap<String, Meter>,
     single_fast: bool,
-    active: &BTreeMap<String, i64>,
+    active: &BTreeMap<String, Active>,
 ) -> Res<Vec<Account>> {
     let mut result = vec![];
     let mut seen = BTreeSet::new();
@@ -112,9 +119,20 @@ pub(super) fn pool(
         };
         let mut rates = BTreeMap::new();
         for role in ["edit", "read", "docs", "tests"] {
-            rates.insert(role, rate(e, &p.id, role)?);
+            let base = rate(e, &p.id, role)?;
+            let estimate = if single_fast {
+                base
+            } else {
+                measurements::adjust(e, project, &p.id, &key, role, base)?
+            };
+            rates.insert(role, estimate);
         }
-        let held = active.get(&key).copied().unwrap_or_default();
+        let held = active.get(&key).map_or(0, |v| v.held)
+            + if p.id == "default" && !single_fast {
+                active.get("default").map_or(0, |v| v.held)
+            } else {
+                0
+            };
         result.push(Account {
             profile: p,
             key,
@@ -156,7 +174,7 @@ pub(super) fn choose(
             (free > 0).then_some((
                 (
                     sole != Some(i),
-                    free * 1000 / price.typical,
+                    free * 1000 / (price.typical * 2 + price.uncertainty),
                     std::cmp::Reverse(a.reset.unwrap_or(u64::MAX)),
                     std::cmp::Reverse(i),
                 ),
@@ -175,6 +193,7 @@ pub struct Step {
     pub model: String,
     pub kind: &'static str,
     pub api: u64,
+    pub expected: u64,
 }
 fn dry_run(
     accounts: &mut [Account],
@@ -257,7 +276,14 @@ pub async fn project(
     };
     let total = profiles.len();
     let readings = inspect(&e.home, &profiles).await;
-    let mut accounts = pool(e, profiles, &readings, false, &e.slots.lock().unwrap())?;
+    let mut accounts = pool(
+        e,
+        path,
+        profiles,
+        &readings,
+        false,
+        &e.slots.lock().unwrap(),
+    )?;
     let (stress, _, _) = dry_run(&mut accounts.clone(), steps, reserve, budget, true);
     let (covered, mut rows, cold) = dry_run(&mut accounts, steps, reserve, budget, false);
     let (later, rounds, defaults) = suffix(&accounts, &steps[covered..], reserve);
@@ -313,6 +339,7 @@ mod tests {
             step: 1,
             model: "Codex".into(),
             api: 0,
+            expected: 0,
             kind,
         }
     }
@@ -391,7 +418,7 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            pool(&e, profiles, &readings, false, &BTreeMap::new())
+            pool(&e, "", profiles, &readings, false, &BTreeMap::new())
                 .unwrap()
                 .len(),
             1

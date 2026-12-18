@@ -141,7 +141,7 @@ pub async fn codex(
         cmd
     };
     let result = protocol(Some(state), cmd, job, cwd, prompt, stop, save).await;
-    slot.finish(job);
+    slot.finish(job, result.is_ok());
     result
 }
 pub(super) async fn protocol(
@@ -237,6 +237,10 @@ pub(super) async fn protocol(
                     );
                 }
                 job.meter.account(&r["account"])?;
+                if let Some(e) = state {
+                    let kind = crate::subscriptions::role(job);
+                    job.meter.prepare_default(e, &job.project, kind)?;
+                }
                 send(
                     &mut pipe,
                     json!({"id":3,"method":"account/rateLimits/read","params":{}}),
@@ -277,6 +281,7 @@ pub(super) async fn protocol(
                     return Err(reason);
                 }
                 job.response_id = thread.clone();
+                job.meter.begin_turn();
                 job.stage = "codex".into();
                 save(job)?;
                 send(&mut pipe,json!({"id":5,"method":"turn/start","params":{"threadId":thread,"input":[{"type":"text","text":prompt}]}})).await?;

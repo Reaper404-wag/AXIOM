@@ -1670,3 +1670,38 @@ footer .maintenance-ready {
   width: 15px;
   height: 15px;
 }
+
+.fh {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.fh summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.fh > small {
+  display: block;
+  margin-top: 8px;
+}
+.fh-item {
+  display: grid;
+  gap: 5px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.fh-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fh-row > span:first-child {
+  color: var(--muted);
+}

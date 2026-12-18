@@ -94,7 +94,7 @@ struct Job {
 struct Engine {
     journal: Mutex<diagnostics::Journal>,
     updater: tokio::sync::Mutex<()>,
-    slots: Mutex<std::collections::BTreeMap<String, i64>>,
+    slots: Mutex<std::collections::BTreeMap<String, subscriptions::Active>>,
     startup: Mutex<Option<String>>,
     road_lock: tokio::sync::Mutex<()>,
     pause: std::sync::atomic::AtomicBool,
@@ -588,7 +588,11 @@ pub fn run() {
     }
     tauri::Builder::default()
         .setup(|app| {
-            let home = app.path().app_local_data_dir()?;
+            // Use the same Windows data root as the CLI and the installer.
+            // A redirected LOCALAPPDATA must keep its own lock and database.
+            let home = if cfg!(windows) {
+                update::home().ok().filter(|p|p.is_absolute()).unwrap_or(app.path().app_local_data_dir()?)
+            }else{app.path().app_local_data_dir()?};
             match Engine::open(home) {
                 Ok(engine) => {
                     app.manage(engine);
@@ -647,7 +651,7 @@ pub fn run() {
             context::index,
             context::lookup,
             context::skills,
-            memory::experience,
+            memory::experience,memory::forecast_history,
             memory::update_experience,
             mission::pause_at_check,
             continuation::mission_cost,

@@ -129,6 +129,11 @@ pub fn record(db: &Connection, j: &Job) -> Res<()> {
     }
     if j.stage == "reverted" {
         db.execute(
+            "DELETE FROM quota_feedback WHERE project=? AND owner=?",
+            params![j.project, j.id],
+        )
+        .map_err(err)?;
+        db.execute(
             "DELETE FROM evidence WHERE project=? AND job=? AND hidden=0",
             params![j.project, j.id],
         )
@@ -358,6 +363,16 @@ pub fn report(e: &Engine, path: &str, query: &str) -> Res<Value> {
     Ok(
         json!({"enabled":enabled(&db,path)?,"count":count,"items":items.into_iter().take(100).collect::<Vec<_>>()}),
     )
+}
+#[tauri::command]
+pub async fn forecast_history(state: State<'_, Engine>, path: String) -> Res<Value> {
+    state.memory(&path)?;
+    if !enabled(&state.db.lock().unwrap(), &path)? {
+        return Ok(Value::Null);
+    }
+    let workers = mission::director::History::load(&state, &path)?.report();
+    let quota = subscriptions::measurements::report(&state.db.lock().unwrap(), &path)?;
+    Ok(json!({"workers":workers,"quota":quota}))
 }
 #[tauri::command]
 pub fn experience(state: State<'_, Engine>, path: String, query: String) -> Res<Value> {

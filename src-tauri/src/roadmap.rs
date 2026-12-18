@@ -689,11 +689,12 @@ fn preview(e: &Engine, road: &Road, keys: &Keys, budget: u64) -> Res<Value> {
     let initial = budget.saturating_sub(advisors::used(e)?).min(team.cap);
     let picks = rank_steps(e, road, keys, initial, 0, false)?;
     let estimate = picks.iter().map(|(_, pick)| pick.price).sum::<u64>();
+    let expected = picks.iter().map(|(_, p)| p.expected_cost()).sum::<u64>();
     let picks = picks
         .into_iter()
         .map(|(index, pick)| json!({"index":index,"pick":pick}))
         .collect::<Vec<_>>();
-    Ok(json!({"assignments":picks,"estimate":estimate,"available":initial}))
+    Ok(json!({"assignments":picks,"estimate":estimate,"expected":expected,"available":initial}))
 }
 
 // The launch preview never relaxes the cap. A projection can price the

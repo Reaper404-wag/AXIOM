@@ -70,14 +70,17 @@ fn plan_steps(
                     skip -= 1;
                     continue;
                 }
-                let (model, price) = if r.plan.team.is_some() {
+                let (model, price, expected) = if r.plan.team.is_some() {
                     let (index, pick) = picks.next().ok_or("Incomplete forecast")?;
                     if index != k {
                         return Err("Invalid step order".into());
                     }
-                    (pick.model, pick.price)
+                    {
+                        let expected = pick.expected_cost();
+                        (pick.model, pick.price, expected)
+                    }
                 } else {
-                    ("Codex".into(), 0)
+                    ("Codex".into(), 0, 0)
                 };
                 available = available.saturating_sub(price);
                 api += price;
@@ -88,6 +91,7 @@ fn plan_steps(
                     kind: capacity::kind(&wave[0]),
                     model,
                     api: price,
+                    expected,
                 });
             }
         }
@@ -99,6 +103,7 @@ fn plan_steps(
                 kind: "read",
                 model: "Codex".into(),
                 api: 0,
+                expected: 0,
             });
         }
         if steps.len() > before {
@@ -165,6 +170,7 @@ pub(super) async fn calculate(
     report["stages"] = json!(stages);
     report["verified"] = json!(verified);
     report["api"] = json!(api);
+    report["expected"] = json!(steps.iter().map(|s| s.expected).sum::<u64>());
     report["available"] = json!(available);
     Ok(report)
 }
