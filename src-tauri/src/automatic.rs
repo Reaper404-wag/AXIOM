@@ -217,6 +217,7 @@ fn binding(d: &Draft, quote: &Value, revision: &str) -> String {
 
 async fn propose(e: &Engine, req: Request, keys: &Keys, cli: bool) -> Res<Value> {
     let path = &req.project;
+    let cli = cli && crate::subscriptions::codex_allowed(e, path)?;
     let dir = Path::new(path);
     if !valid(&req.id)
         || req.goal.trim().is_empty()

@@ -58,6 +58,7 @@ pub(super) async fn read_only(
     child.stage = if result.is_ok() { "done" } else { "error" }.into();
     child.error = result.clone().err().unwrap_or_default();
     e.save(&child, false)?;
+    j.profile.clone_from(&child.profile);
     j.remaining = child.remaining;
     j.commands += child.commands;
     j.failed += child.failed;

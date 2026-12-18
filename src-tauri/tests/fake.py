@@ -23,7 +23,7 @@ for line in sys.stdin:
     elif name == "initialized":
         continue
     elif name == "account/read":
-        emit(id=key, result={"account": {"type": "apiKey" if scenario == "paid" else "chatgpt"}})
+        emit(id=key, result={"account": {"type": "apiKey" if scenario == "paid" else "chatgpt", "email": "main@example.invalid" if scenario=="low" else "second@example.invalid", "planType":"plus"}})
     elif name == "account/rateLimits/read":
         emit(id=key, result={"rateLimits": {"primary": {"usedPercent": 95 if scenario == "low" else 10}}})
     elif name == "thread/start":

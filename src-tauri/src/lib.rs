@@ -10,12 +10,14 @@ mod continuation;
 mod decisions;
 mod editor;
 mod graph;
+mod handoff;
 mod memory;
 mod mission;
 mod providers;
 mod quality;
 mod roadmap;
 mod router;
+mod subscriptions;
 mod workspace;
 
 use rusqlite::{params, Connection};
@@ -71,6 +73,10 @@ struct Job {
     error: String,
     reserve: u8,
     remaining: Option<i64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    profile: String,
+    #[serde(skip)]
+    meter: subscriptions::Meter,
     tokens: u64,
     cached: u64,
     commands: u32,
@@ -81,6 +87,7 @@ struct Job {
     source: String,
 }
 struct Engine {
+    slots: Mutex<std::collections::BTreeMap<String, i64>>,
     startup: Mutex<Option<String>>,
     road_lock: tokio::sync::Mutex<()>,
     pause: std::sync::atomic::AtomicBool,
@@ -114,9 +121,12 @@ impl Engine {
  CREATE TABLE IF NOT EXISTS insights(id INTEGER PRIMARY KEY,project TEXT,body TEXT,source TEXT,global INTEGER,created INTEGER);
  CREATE TABLE IF NOT EXISTS reviews(hash TEXT PRIMARY KEY,answer TEXT);
  UPDATE jobs SET data=json_set(data,'$.stage','interrupted','$.error','Interrupted · Проверьте рабочую папку и расходы') WHERE json_extract(data,'$.stage') IN ('starting','codex','reviewing','applying','working','planning','verifying','integrating');").map_err(err)?;
+        subscriptions::init(&db)?;
+        handoff::init(&db)?;
         memory::init(&db)?;
         decisions::init(&db)?;
         Ok(Self {
+            slots: Default::default(),
             startup: Mutex::new(roadmap::init(&db)?),
             road_lock: Default::default(),
             pause: Default::default(),
@@ -178,6 +188,7 @@ impl Engine {
             )
             .map_err(err)?;
         }
+        handoff::record(&tx, j)?;
         memory::record(&tx, j)?;
         tx.commit().map_err(err)
     }
@@ -586,6 +597,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            subscriptions::profiles,handoff::project_handoff,
             quality::team_quality,
             roadmap::architect::architect_plan,roadmap::cycle::project_cycle,
             roadmap::automatic::auto_plan,roadmap::automatic::auto_save,

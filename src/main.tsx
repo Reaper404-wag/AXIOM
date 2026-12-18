@@ -1,3 +1,4 @@
+import { Profiles, Handoff } from "./Profiles";
 import { AutoTask } from "./AutoTask";
 import { AcceptanceConsent } from "./Acceptance";
 import { workerKeys } from "./Authors";
@@ -82,6 +83,7 @@ type Job = {
   commands: number;
   failed: number;
   remaining?: number;
+  profile?: string;
   applied: boolean;
 };
 type Data = {
@@ -1210,7 +1212,7 @@ function App() {
           </span>
         )}
         <span>
-          Codex ·{" "}
+          {j?.profile || "Codex"} ·{" "}
           {j?.remaining != null
             ? j.remaining + "%"
             : t("по подписке", "subscription")}
@@ -1292,7 +1294,7 @@ function App() {
               "dialog " +
               (modal === "file"
                 ? "wide"
-                : modal === "auto"
+                : modal === "auto" || modal === "settings" || modal === "memory"
                   ? "auto-dialog"
                   : "")
             }
@@ -1642,6 +1644,7 @@ function App() {
                 </button>
               </>
             )}
+            {modal === "memory" && path && <Handoff project={path} t={t} />}
             {modal === "history" && (
               <div className="picker">
                 {!data.jobs.length && (
@@ -1704,6 +1707,7 @@ function App() {
                   />
                   {reserve}%
                 </div>
+                <Profiles project={path} reserve={reserve} t={t} />
                 <h3>API</h3>
                 <p>
                   {t(

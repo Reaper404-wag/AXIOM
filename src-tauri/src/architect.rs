@@ -182,7 +182,11 @@ fn prompt(e: &Engine, req: &Request, map: &code_map::Map) -> Res<String> {
     let names = hits.iter().map(|h| h.name.clone()).collect::<Vec<_>>();
     let tests = map.test_files(&names);
     let context = context::package(e, project, &req.goal, &req.skills, &req.excerpt, 4)?;
-    let hints = memory::hints(e, project, &req.goal)?;
+    let hints = format!(
+        "{}{}",
+        memory::hints(e, project, &req.goal)?,
+        handoff::dialogue(e, project)?
+    );
     let prior = if let Some(plan) = &req.prior {
         plan.validate()?;
         format!(

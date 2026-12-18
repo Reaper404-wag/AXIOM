@@ -193,10 +193,10 @@ fn add_usage(parent: &mut Job, child: &Job) {
     parent.cached += child.cached;
     parent.failed += child.failed;
     parent.commands += child.commands;
-    parent.remaining = match (parent.remaining, child.remaining) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    };
+    if !child.profile.is_empty() {
+        parent.profile.clone_from(&child.profile);
+        parent.remaining = child.remaining;
+    }
 }
 
 fn child_job(j: &Job, b: &mut Board, task: &str, role: &str) -> Job {

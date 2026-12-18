@@ -1396,3 +1396,86 @@ aside .scroll {
   max-height: 60vh;
   overflow: auto;
 }
+
+.profiles {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 18px 0 6px;
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  overflow-wrap: anywhere;
+}
+.profiles p {
+  margin: 3px 0;
+}
+.profiles small {
+  font-size: 12px;
+  color: #b8bac8;
+  line-height: 1.55;
+}
+.profiles .row {
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.profiles .row > input {
+  flex: 1;
+  min-width: 120px;
+}
+.profiles .row > select {
+  width: auto;
+}
+.profiles summary {
+  cursor: pointer;
+  color: var(--lav);
+  line-height: 1.6;
+}
+.profiles .rotor {
+  animation: auto-rotate 1.6s linear infinite;
+}
+.profile-card {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: #16161b;
+  border-radius: 10px;
+  padding: 13px;
+}
+.profile-card .consent,
+.profiles .consent {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.5;
+}
+.profiles .consent input {
+  width: auto;
+  margin: 3px 0;
+  flex: none;
+}
+.profile-card .warning {
+  color: #ffb59e;
+}
+.quota-window {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+  grid-template-columns: 52px minmax(50px, 1fr) 40px minmax(100px, 165px);
+}
+.quota-window progress {
+  height: 6px;
+  accent-color: var(--lav);
+  width: 100%;
+}
+.dialog .handoff textarea {
+  height: 95px;
+  resize: vertical;
+}
+.handoff details {
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}

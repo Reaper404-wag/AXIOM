@@ -19,20 +19,9 @@ fn error(msg: &Value) -> String {
         .take(400)
         .collect()
 }
+#[cfg(test)]
 pub fn remaining(value: &Value) -> Option<i64> {
-    let mut lowest = None;
-    for name in ["primary", "secondary"] {
-        let win = &value[name];
-        if win.is_null() {
-            continue;
-        }
-        let used = win["usedPercent"].as_i64()?;
-        if !(0..=100).contains(&used) {
-            return None;
-        }
-        lowest = Some(lowest.unwrap_or(100).min(100 - used));
-    }
-    lowest
+    crate::subscriptions::Meter::default().update(&json!({"rateLimits":value}), true)
 }
 pub fn executable() -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
@@ -118,13 +107,10 @@ pub async fn codex(
     if *stop.borrow() {
         return Err("Stopped".into());
     }
+    let slot = crate::subscriptions::select(state, job, stop).await?;
+    let prompt = crate::handoff::enrich(state, job, prompt)?;
     #[cfg(not(test))]
-    let cmd = {
-        let mut cmd =
-            std::process::Command::new(executable().ok_or("Codex CLI · Set AXIOM_CODEX_PATH")?);
-        cmd.args(["app-server", "--listen", "stdio://"]);
-        cmd
-    };
+    let cmd = crate::subscriptions::server(&state.home, &slot.id)?;
     #[cfg(test)]
     let cmd = {
         // Unit tests never use the installed client or consume account quota.
@@ -152,9 +138,11 @@ pub async fn codex(
         cmd.args(["-I", "-u", "tests/fake.py", scenario]);
         cmd
     };
-    protocol(Some(state), cmd, job, cwd, prompt, stop, save).await
+    let result = protocol(Some(state), cmd, job, cwd, prompt, stop, save).await;
+    slot.finish(job);
+    result
 }
-async fn protocol(
+pub(super) async fn protocol(
     state: Option<&crate::Engine>,
     mut cmd: std::process::Command,
     job: &mut Job,
@@ -163,7 +151,7 @@ async fn protocol(
     stop: &mut watch::Receiver<bool>,
     save: impl Fn(&Job) -> Res<()>,
 ) -> Res<()> {
-    let writable = !matches!(job.mode.as_str(), "plan" | "ask");
+    let writable = !matches!(job.mode.as_str(), "plan" | "ask" | "quota");
     hide(&mut cmd);
     // Never resolve executables relative to a user-selected project.
     let mut child = tokio::process::Command::from(cmd)
@@ -194,6 +182,9 @@ async fn protocol(
     let mut tick = tokio::time::interval(Duration::from_millis(450));
     loop {
         let raw = tokio::select! {
+        biased;
+        _=stop.changed(),if !stopping=>{stopping=true;None},
+        _=&mut deadline=>{if stopping{return Err("Остановка не подтверждена / Stop unconfirmed".into())}stopping=true;None},
         _=tick.tick(),if !stopping&&!turn.is_empty()&&state.is_some()=>{
          let msg=state.unwrap().control.lock().unwrap().get_mut(&job.id).and_then(|v|if v.is_empty(){None}else{Some(v.remove(0))});
          if let Some(text)=msg{
@@ -203,8 +194,6 @@ async fn protocol(
          }
          continue
         },
-        _=stop.changed(),if !stopping=>{stopping=true;None},
-        _=&mut deadline=>{if stopping{return Err("Остановка не подтверждена / Stop unconfirmed".into())}stopping=true;None},
         line=lines.next_line()=>Some(line.map_err(|e|e.to_string())?.ok_or("Codex disconnected")?)
         };
         let Some(raw) = raw else {
@@ -245,6 +234,7 @@ async fn protocol(
                             .into(),
                     );
                 }
+                job.meter.account(&r["account"])?;
                 send(
                     &mut pipe,
                     json!({"id":3,"method":"account/rateLimits/read","params":{}}),
@@ -252,8 +242,11 @@ async fn protocol(
                 .await?;
             }
             Some(3) => {
-                job.remaining = remaining(&r["rateLimits"]);
-                if job.remaining.unwrap_or(0) <= job.reserve as i64 {
+                job.remaining = job.meter.update(r, true);
+                if job.mode == "quota" && state.is_none() {
+                    return Ok(());
+                }
+                if !job.meter.permits(job.reserve) {
                     return Err("Резерв Codex достигнут или лимит неизвестен / Quota unavailable or reserved".into());
                 }
                 send(&mut pipe,json!({"id":4,"method":"thread/start","params":{
@@ -278,7 +271,7 @@ async fn protocol(
                     .as_str()
                     .ok_or("Missing thread")?
                     .to_owned();
-                if stopping || *stop.borrow() || job.remaining.unwrap_or(0) <= job.reserve as i64 {
+                if stopping || *stop.borrow() || !job.meter.permits(job.reserve) {
                     return Err(reason);
                 }
                 job.response_id = thread.clone();
@@ -296,9 +289,14 @@ async fn protocol(
         }
         match m["method"].as_str().unwrap_or_default() {
             "account/rateLimits/updated" => {
-                job.remaining = remaining(&p["rateLimits"]);
-                if !turn.is_empty() && !stopping && job.remaining.unwrap_or(0) <= job.reserve as i64
-                {
+                job.remaining = job.meter.update(p, false);
+                if !stopping && job.remaining.unwrap_or(0) <= i64::from(job.reserve) + 2 {
+                    reason =
+                        "Резерв Codex · продолжите с контрольной точки / Quota reserve reached"
+                            .into();
+                    if thread.is_empty() {
+                        return Err(reason);
+                    }
                     deadline.as_mut().reset(tokio::time::Instant::now());
                 }
             }
@@ -394,7 +392,7 @@ mod tests {
                 "low" => assert!(result.unwrap_err().contains("Quota")),
                 "paid" => assert!(result.unwrap_err().contains("ChatGPT")),
                 "unsafe" => assert!(result.unwrap_err().contains("sandbox")),
-                _ => assert_eq!(result.unwrap_err(), "Stopped"),
+                _ => assert!(result.unwrap_err().contains("reserve")),
             }
         }
     }
